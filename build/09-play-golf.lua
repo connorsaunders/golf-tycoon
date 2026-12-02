@@ -727,6 +727,15 @@ local function endAim()
 	if char and not playing[char] then applyPose(char, ADDRESS, 0) end
 	workspace.CurrentCamera.CameraType = Enum.CameraType.Custom
 end
+-- Address the ball: step up beside it, aimed at the pin, and stay there
+local function startAddress()
+	local cup = ball:GetAttribute("Cup")
+	local toPin = cup and V(cup.X - ball.Position.X, 0, cup.Z - ball.Position.Z)
+	if toPin and toPin.Magnitude > 0.1 then aimDir = toPin.Unit end
+	aimLocked = true
+	lockMovement(true)
+	workspace.CurrentCamera.CameraType = Enum.CameraType.Scriptable
+end
 local function held(keys)
 	for _, k in keys do
 		if UIS:IsKeyDown(k) then return true end
@@ -740,23 +749,33 @@ end
 UIS.InputBegan:Connect(function(input, processed)
 	if processed then return end
 	if isSwingInput(input) then
-		if canSwing() then
-			charging = true
-			chargeStart = os.clock()
-			-- Stand over the ball; A/D turn the aim, the body stays put
-			aimLocked = true
-			lockMovement(true)
-			workspace.CurrentCamera.CameraType = Enum.CameraType.Scriptable
+		if aimLocked then
+			if canSwing() then
+				charging = true
+				chargeStart = os.clock()
+			end
+		elseif canSwing() then
+			startAddress()
+		end
+	elseif input.KeyCode == Enum.KeyCode.E then
+		if aimLocked then
+			if not charging and not swinging then endAim() end
+		elseif canSwing() then
+			startAddress()
 		end
 	elseif KEYS[input.KeyCode] then
 		setClub(KEYS[input.KeyCode])
 	elseif input.KeyCode == Enum.KeyCode.T then
+		if aimLocked and not swinging then endAim() end
 		actionEvent:FireServer("goto")
 	elseif input.KeyCode == Enum.KeyCode.R then
+		if aimLocked and not swinging then endAim() end
 		actionEvent:FireServer("drop")
 	elseif input.KeyCode == Enum.KeyCode.LeftBracket then
+		if aimLocked and not swinging then endAim() end
 		actionEvent:FireServer("prev")
 	elseif input.KeyCode == Enum.KeyCode.RightBracket then
+		if aimLocked and not swinging then endAim() end
 		actionEvent:FireServer("next")
 	end
 end)
@@ -798,7 +817,7 @@ RunService.RenderStepped:Connect(function(dt)
 		local p = ball.Position
 		cam.CFrame = CFrame.lookAt(p - aimDir * 16 + V(0, 6, 0), p + aimDir * 40)
 		local myChar = player.Character
-		if charging and myChar and not playing[myChar] then
+		if myChar and not playing[myChar] then
 			takeStance()
 			applyPose(myChar, swingPose(CLUBS[club].name, 0, 0), 1)
 		end
@@ -862,9 +881,11 @@ RunService.RenderStepped:Connect(function(dt)
 	elseif not ball:GetAttribute("Resting") then
 		hint.Text = "Ball's moving..."
 	elseif charging then
-		hint.Text = "A / D (or arrow keys) to aim left and right.\nLet go of the click to swing."
+		hint.Text = "Let go of the click to swing!\nA / D still aims."
+	elseif aimLocked then
+		hint.Text = "A / D (or arrow keys) to aim. Hold click to charge, let go to swing.\nE to step away."
 	elseif ready then
-		hint.Text = "Point the camera, then hold click to step up and charge.\n1-4 clubs   T go to ball   R replay shot (+1)   [ ] change hole"
+		hint.Text = "Press E or click to address the ball.\n1-4 clubs   T go to ball   R replay shot (+1)   [ ] change hole"
 	else
 		hint.Text = "Press T to go to your ball (the glowing one)"
 	end
