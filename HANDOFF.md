@@ -9,6 +9,7 @@ Start with a run-down course and restore it into something spectacular. A better
 - Parking lot with moving cars, leafy trees and shrubs, rain, faster walking
 - Shop attendant, paying golfers, range golfers with a ball machine, and Cash ($15 a round, one golfer a minute)
 - Playable golf (`09-play-golf.lua`): one ball per player, Driver/Iron/Wedge/Putter, hold-click power meter aimed with the camera, landing ring, surface-based roll, water and out-of-bounds penalties, scores for all nine holes
+- Clubs are visible in the right hand (server welds them, changes with the selected club). Swings are animated in code by turning R15 joints (`SWINGS`, `ADDRESS`, `TOP`, `FINISH`, `PUTT`, `STAND` in the client), so no uploaded animations are needed. Every client animates every player's swing. R6 avatars get the club but no swing
 
 ## What is confirmed
 - The users confirmed the deadly block, the first pro shop build and the first run-down pass.
