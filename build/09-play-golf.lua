@@ -478,7 +478,10 @@ local CHARGE_TIME = 1.1 -- seconds from empty to full power
 local KEYS = {[Enum.KeyCode.One] = 1, [Enum.KeyCode.Two] = 2, [Enum.KeyCode.Three] = 3, [Enum.KeyCode.Four] = 4}
 
 local club, charging, chargeStart, power, aimDir = 1, false, 0, 0, V(0, 0, -1)
-local swinging, savedSpeed = false, nil
+local swinging, savedSpeed, aimLocked = false, nil, false
+local TURN_SPEED = 50 -- degrees a second when aiming with A/D or the arrow keys
+local LEFT_KEYS = {Enum.KeyCode.A, Enum.KeyCode.Left}
+local RIGHT_KEYS = {Enum.KeyCode.D, Enum.KeyCode.Right}
 local terrainOnly = RaycastParams.new()
 terrainOnly.FilterType = Enum.RaycastFilterType.Include
 terrainOnly.FilterDescendantsInstances = {workspace.Terrain}
@@ -717,6 +720,20 @@ actionEvent.OnClientEvent:Connect(function(kind, value)
 	end
 end)
 
+local function endAim()
+	aimLocked = false
+	lockMovement(false)
+	local char = player.Character
+	if char and not playing[char] then applyPose(char, ADDRESS, 0) end
+	workspace.CurrentCamera.CameraType = Enum.CameraType.Custom
+end
+local function held(keys)
+	for _, k in keys do
+		if UIS:IsKeyDown(k) then return true end
+	end
+	return false
+end
+
 local function isSwingInput(input)
 	return input.UserInputType == Enum.UserInputType.MouseButton1 or input.KeyCode == Enum.KeyCode.F
 end
@@ -726,6 +743,10 @@ UIS.InputBegan:Connect(function(input, processed)
 		if canSwing() then
 			charging = true
 			chargeStart = os.clock()
+			-- Stand over the ball; A/D turn the aim, the body stays put
+			aimLocked = true
+			lockMovement(true)
+			workspace.CurrentCamera.CameraType = Enum.CameraType.Scriptable
 		end
 	elseif KEYS[input.KeyCode] then
 		setClub(KEYS[input.KeyCode])
@@ -743,11 +764,12 @@ UIS.InputEnded:Connect(function(input)
 	if not (charging and isSwingInput(input)) then return end
 	charging = false
 	local char = player.Character
-	if not (char and canSwing()) then return end
+	if not (char and canSwing()) then
+		endAim()
+		return
+	end
 	local name, strength, dir = CLUBS[club].name, power, aimDir
 	swinging = true
-	-- Only now step up to the ball and stand still for the swing
-	lockMovement(true)
 	takeStance()
 	animEvent:FireServer(name, strength)
 	playing[char] = {
@@ -755,23 +777,36 @@ UIS.InputEnded:Connect(function(input)
 		onImpact = function() swingEvent:FireServer(dir, strength, name) end,
 		onDone = function()
 			swinging = false
-			lockMovement(false)
+			endAim()
 		end,
 	}
 	power = 0
 end)
 player.CharacterAdded:Connect(function()
-	swinging, charging, savedSpeed = false, false, nil
+	swinging, charging, savedSpeed, aimLocked = false, false, nil, false
+	workspace.CurrentCamera.CameraType = Enum.CameraType.Custom
 end)
 
 local function yards(studs)
 	return math.floor(studs / STUDS_PER_YARD + 0.5)
 end
-RunService.RenderStepped:Connect(function()
+RunService.RenderStepped:Connect(function(dt)
 	local cam = workspace.CurrentCamera
-	local look = cam.CFrame.LookVector
-	local flat = V(look.X, 0, look.Z)
-	if flat.Magnitude > 0.01 then aimDir = flat.Unit end
+	if aimLocked then
+		local turn = (held(LEFT_KEYS) and 1 or 0) - (held(RIGHT_KEYS) and 1 or 0)
+		aimDir = (CFrame.Angles(0, math.rad(TURN_SPEED * turn * dt), 0) * aimDir).Unit
+		local p = ball.Position
+		cam.CFrame = CFrame.lookAt(p - aimDir * 16 + V(0, 6, 0), p + aimDir * 40)
+		local myChar = player.Character
+		if charging and myChar and not playing[myChar] then
+			takeStance()
+			applyPose(myChar, swingPose(CLUBS[club].name, 0, 0), 1)
+		end
+	else
+		local look = cam.CFrame.LookVector
+		local flat = V(look.X, 0, look.Z)
+		if flat.Magnitude > 0.01 then aimDir = flat.Unit end
+	end
 	if charging then
 		local t = ((os.clock() - chargeStart) / CHARGE_TIME) % 2
 		power = math.max(t <= 1 and t or 2 - t, 0.02)
@@ -826,8 +861,10 @@ RunService.RenderStepped:Connect(function()
 		hint.Text = "Next hole coming up..."
 	elseif not ball:GetAttribute("Resting") then
 		hint.Text = "Ball's moving..."
+	elseif charging then
+		hint.Text = "A / D (or arrow keys) to aim left and right.\nLet go of the click to swing."
 	elseif ready then
-		hint.Text = "Aim with the camera. Hold click to swing, let go at the power you want.\n1-4 clubs   T go to ball   R replay shot (+1)   [ ] change hole"
+		hint.Text = "Point the camera, then hold click to step up and charge.\n1-4 clubs   T go to ball   R replay shot (+1)   [ ] change hole"
 	else
 		hint.Text = "Press T to go to your ball (the glowing one)"
 	end
