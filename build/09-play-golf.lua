@@ -726,7 +726,6 @@ UIS.InputBegan:Connect(function(input, processed)
 		if canSwing() then
 			charging = true
 			chargeStart = os.clock()
-			lockMovement(true)
 		end
 	elseif KEYS[input.KeyCode] then
 		setClub(KEYS[input.KeyCode])
@@ -744,16 +743,15 @@ UIS.InputEnded:Connect(function(input)
 	if not (charging and isSwingInput(input)) then return end
 	charging = false
 	local char = player.Character
-	if not (char and canSwing()) then
-		if char then applyPose(char, ADDRESS, 0) end
-		lockMovement(false)
-		return
-	end
+	if not (char and canSwing()) then return end
 	local name, strength, dir = CLUBS[club].name, power, aimDir
 	swinging = true
+	-- Only now step up to the ball and stand still for the swing
+	lockMovement(true)
+	takeStance()
 	animEvent:FireServer(name, strength)
 	playing[char] = {
-		name = name, strength = strength, start = os.clock(), inStance = true,
+		name = name, strength = strength, start = os.clock(),
 		onImpact = function() swingEvent:FireServer(dir, strength, name) end,
 		onDone = function()
 			swinging = false
@@ -780,12 +778,7 @@ RunService.RenderStepped:Connect(function()
 	end
 	fill.Size = UDim2.fromScale(charging and power or 0, 1)
 
-	-- Your stance while charging, and every swing being shown
-	local myChar = player.Character
-	if charging and myChar and not playing[myChar] then
-		takeStance()
-		applyPose(myChar, swingPose(CLUBS[club].name, 0, 0), 1)
-	end
+	-- Every swing being shown
 	for char, a in playing do
 		if not char.Parent then
 			playing[char] = nil
