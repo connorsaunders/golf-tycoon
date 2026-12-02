@@ -278,10 +278,10 @@ local Routes = require(folder:WaitForChild("Routes"))
 -- Easy numbers to change
 local START_CASH = 0
 local COURSE_RATING = 1 -- 1 (run down) to 7 (world class)
-local FEE_BASE, FEE_PER_STAR = 5, 5
+local FEE_BASE, FEE_PER_STAR = 10, 5 -- $15 a round at the start
 local RANGE_SHARE = 0.5 -- range golfers pay half price
 local RANGE_CHANCE = 0.4 -- how many golfers come for the range
-local SECONDS_BETWEEN = {60, 42, 30, 21, 14, 9, 5} -- one per star
+local SECONDS_BETWEEN = {60, 42, 30, 21, 14, 9, 5} -- one per star (one golfer a minute at the start)
 local FULL_ROUND_CHANCE = 0.25 -- play all nine; everyone else plays only hole 9
 local ALREADY_PLAYING = 1 -- golfers here when the server starts
 local BUSY, MAX_GOLFERS = 28, 50
@@ -614,31 +614,6 @@ local function update(g, now, focus)
 	end
 	g.ball.CFrame = ballCF
 end
-
--- Small display
-local gui = Instance.new("ScreenGui")
-gui.Name = "CourseInfo"
-gui.ResetOnSpawn = false
-local info = Instance.new("TextLabel")
-info.AnchorPoint = Vector2.new(0.5, 0)
-info.Position = UDim2.new(0.5, 0, 0, 8)
-info.Size = UDim2.new(0, 420, 0, 34)
-info.BackgroundColor3 = Color3.fromRGB(20, 45, 30)
-info.BackgroundTransparency = 0.25
-info.TextColor3 = Color3.new(1, 1, 1)
-info.TextScaled = true
-info.Font = Enum.Font.GothamBold
-info.Parent = gui
-local corner = Instance.new("UICorner")
-corner.Parent = info
-gui.Parent = player:WaitForChild("PlayerGui")
-task.spawn(function()
-	while true do
-		local rating = workspace:GetAttribute("CourseRating") or 1
-		info.Text = string.format("  Course rating %d/7   |   Golfers %d   |   $%d a round  ", rating, #active:GetChildren(), workspace:GetAttribute("GreenFee") or 0)
-		task.wait(0.5)
-	end
-end)
 
 RunService.RenderStepped:Connect(function()
 	local now = workspace:GetServerTimeNow()
