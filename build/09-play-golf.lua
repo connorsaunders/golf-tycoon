@@ -551,7 +551,15 @@ local ADDRESS = {Waist = {-20, 0, 0}, Neck = {-10, 0, 0}, RightShoulder = {35, 0
 local TOP = {Waist = {-15, -75, 0}, Neck = {-10, 55, 0}, RightShoulder = {105, 0, -10}, LeftShoulder = {100, 0, 35}, RightElbow = {70, 0, 0}, LeftElbow = {5, 0, 0}}
 local FINISH = {Waist = {-5, 85, 0}, Neck = {0, -20, 0}, RightShoulder = {110, 0, -35}, LeftShoulder = {105, 0, 10}, RightElbow = {5, 0, 0}, LeftElbow = {70, 0, 0}}
 local PUTT = {Waist = {-30, 0, 0}, Neck = {-15, 0, 0}, RightShoulder = {25, 0, -22}, LeftShoulder = {25, 0, 22}, RightElbow = {10, 0, 0}, LeftElbow = {10, 0, 0}}
-local JOINT_PARTS = {Waist = "UpperTorso", Neck = "Head", RightShoulder = "RightUpperArm", LeftShoulder = "LeftUpperArm", RightElbow = "RightLowerArm", LeftElbow = "LeftLowerArm"}
+-- Where each joint lives: R15 first, then R6 (R6 has no elbows)
+local JOINTS = {
+	Waist = {{"UpperTorso", "Waist"}, {"HumanoidRootPart", "RootJoint"}},
+	Neck = {{"Head", "Neck"}, {"Torso", "Neck"}},
+	RightShoulder = {{"RightUpperArm", "RightShoulder"}, {"Torso", "Right Shoulder"}},
+	LeftShoulder = {{"LeftUpperArm", "LeftShoulder"}, {"Torso", "Left Shoulder"}},
+	RightElbow = {{"RightLowerArm", "RightElbow"}},
+	LeftElbow = {{"LeftLowerArm", "LeftElbow"}},
+}
 
 local function blendPose(a, b, t)
 	local out = {}
@@ -594,18 +602,43 @@ local function timeline(name, strength, t, alreadyInStance)
 	return finish, 0, true
 end
 
-local originalC0 = setmetatable({}, {__mode = "k"})
-local function applyPose(char, pose, weight)
-	for joint, partName in JOINT_PARTS do
-		local part = char:FindFirstChild(partName)
-		local motor = part and part:FindFirstChild(joint)
-		local a = pose[joint]
-		if motor and motor:IsA("Motor6D") and a then
-			originalC0[motor] = originalC0[motor] or motor.C0
-			motor.C0 = originalC0[motor] * CFrame.Angles(math.rad(a[1] * weight), math.rad(a[2] * weight), math.rad(a[3] * weight))
-		end
+local function findJoint(char, joint)
+	for _, spot in JOINTS[joint] do
+		local part = char:FindFirstChild(spot[1])
+		local j = part and part:FindFirstChild(spot[2])
+		if j and (j:IsA("Motor6D") or j:IsA("AnimationConstraint")) then return j end
 	end
 end
+-- Poses are written every frame after Roblox's own animations, so they win
+local posed = {} -- character -> {joint = rotation}
+local function applyPose(char, pose, weight)
+	local out = {}
+	for joint in JOINTS do
+		local a = pose[joint]
+		local j = a and findJoint(char, joint)
+		if j then
+			local turn = CFrame.Angles(math.rad(a[1] * weight), math.rad(a[2] * weight), math.rad(a[3] * weight))
+			-- Turn in the body's own directions, whichever way the joint is set up
+			local frame = j:IsA("Motor6D") and j.C0.Rotation or (j.Attachment0 and j.Attachment0.CFrame.Rotation or CFrame.identity)
+			out[j] = frame:Inverse() * turn * frame
+		end
+	end
+	if weight <= 0 then
+		for j in out do j.Transform = CFrame.identity end
+		posed[char] = nil
+	else
+		posed[char] = out
+	end
+end
+RunService.PreSimulation:Connect(function()
+	for char, joints in posed do
+		if not char.Parent then
+			posed[char] = nil
+		else
+			for j, t in joints do j.Transform = t end
+		end
+	end
+end)
 
 local playing = {} -- character -> swing being shown
 animEvent.OnClientEvent:Connect(function(who, name, strength)
@@ -622,7 +655,8 @@ local function takeStance()
 	local face = aimDir:Cross(Vector3.yAxis)
 	local spot = ball.Position - face * STAND[CLUBS[club].name]
 	local g = workspace:Raycast(spot + V(0, 10, 0), V(0, -30, 0), terrainOnly)
-	local at = V(spot.X, (g and g.Position.Y or ball.Position.Y) + hum.HipHeight + root.Size.Y / 2, spot.Z)
+	local hip = hum.RigType == Enum.HumanoidRigType.R15 and hum.HipHeight or 2 -- R6 legs are 2 tall
+	local at = V(spot.X, (g and g.Position.Y or ball.Position.Y) + hip + root.Size.Y / 2, spot.Z)
 	root.CFrame = CFrame.lookAt(at, at + face)
 	root.AssemblyLinearVelocity = Vector3.zero
 end
