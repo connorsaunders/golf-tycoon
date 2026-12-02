@@ -18,6 +18,7 @@ Stop the game, save a backup, then paste each file in `build/` into Studio's **C
 | `06-golfers.lua` | Attendant, golfers, money, ball machine | Yes |
 | `07-foliage.lua` | Leaves and shrubs | Yes |
 | `08-walk-speed.lua` | Default walk speed 28 | Yes |
+| `09-play-golf.lua` | Play the course: ball, clubs, power meter, scores. Turns the tycoon off | Yes |
 
 After rerunning one, rerun the later ones that depend on it: after **03**, run 04–07; after **04**, run 05–06; after **05**, run 06.
 

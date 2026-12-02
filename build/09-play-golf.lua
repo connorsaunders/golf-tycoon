@@ -1,0 +1,592 @@
+-- Play the course: your own ball, four clubs, a power meter and a scorecard for all nine holes.
+-- Paste into the Studio Command Bar while the game is stopped. Run after 03-course-hills.lua. Safe to rerun.
+-- Also turns off the tycoon (golfers and money) and the old swing prototype. They are switched off, not deleted.
+local RS = game:GetService("ReplicatedStorage")
+local SSS = game:GetService("ServerScriptService")
+local SPS = game:GetService("StarterPlayer"):WaitForChild("StarterPlayerScripts")
+
+assert(workspace:FindFirstChild("ValleyMap"), "Run the course script (03) first")
+
+for _, spot in {{RS, "GolfPlay"}, {SSS, "GolfPlayServer"}, {SPS, "GolfPlayClient"}, {workspace, "GolfBalls"}} do
+	local item = spot[1]:FindFirstChild(spot[2])
+	if item then item:Destroy() end
+end
+
+-- Tycoon off for now
+for _, name in {"GolfTycoon"} do
+	local s = SSS:FindFirstChild(name)
+	if s then s.Enabled = false end
+end
+local golfersClient = SPS:FindFirstChild("GolfersClient")
+if golfersClient then golfersClient.Enabled = false end
+-- Old swing prototype used F too
+for _, place in {SSS, SPS} do
+	for _, s in place:GetDescendants() do
+		if (s:IsA("Script") or s:IsA("LocalScript")) and s.Source:find("HitBall", 1, true) then s.Enabled = false end
+	end
+end
+
+local folder = Instance.new("Folder")
+folder.Name = "GolfPlay"
+for _, name in {"Swing", "Action"} do
+	local e = Instance.new("RemoteEvent")
+	e.Name = name
+	e.Parent = folder
+end
+folder.Parent = RS
+
+local server = Instance.new("Script")
+server.Name = "GolfPlayServer"
+server.Source = [==[
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local PhysicsService = game:GetService("PhysicsService")
+local folder = game:GetService("ReplicatedStorage"):WaitForChild("GolfPlay")
+local swingEvent = folder:WaitForChild("Swing")
+local actionEvent = folder:WaitForChild("Action")
+local V = Vector3.new
+local Terrain = workspace.Terrain
+
+-- Easy numbers to change
+local GRAVITY = 40 -- for the ball in the air only
+local REACH = 14 -- how close you must stand to hit your ball
+local MAX_STROKES = 10 -- pick up after this many
+local CUP_RADIUS = 1.9
+local MAX_PUTT_SPEED = 60
+local CLUBS = { -- carry is in studs (about 1.83 studs per yard)
+	Driver = {carry = 460, angle = 13},
+	Iron = {carry = 300, angle = 24},
+	Wedge = {carry = 140, angle = 45},
+	Putter = {roll = 90},
+}
+local M = Enum.Material
+-- keep: how much speed the ball keeps along the ground when it lands. slow: how fast it stops rolling.
+local GROUND = {
+	[M.Snow] = {keep = 0.2, slow = 12}, -- greens and tees
+	[M.LeafyGrass] = {keep = 0.28, slow = 30}, -- fairways
+	[M.Grass] = {keep = 0.12, slow = 60}, -- rough
+	[M.Sand] = {keep = 0.02, slow = 200}, -- bunkers
+	[M.Concrete] = {keep = 0.5, slow = 15},
+	[M.Asphalt] = {keep = 0.5, slow = 15},
+}
+local OTHER = {keep = 0.2, slow = 40}
+local HAZARD = {[M.Mud] = true, [M.Water] = true}
+local MAP_MIN, MAP_MAX = V(-560, -300, -432), V(680, 2000, 1012)
+
+-- {number, par, yards, tee x, tee z, green x, green z}
+local HOLES = {
+	{1, 4, 290, 255, 131, 483, 553},
+	{2, 3, 150, 500, 604, 309, 697},
+	{3, 3, 118, 270, 760, 161, 888},
+	{4, 3, 208, 175, 761, 408, 521},
+	{5, 5, 418, 266, 559, -259, 747},
+	{6, 3, 150, -307, 684, -79, 692},
+	{7, 3, 159, 23, 622, -105, 384},
+	{8, 3, 123, -196, 233, -266, 27},
+	{9, 4, 310, -347, -73, 132, -43},
+}
+
+-- Balls don't hit players or each other
+for _, name in {"GolfBalls", "GolfPlayers"} do
+	if not PhysicsService:IsCollisionGroupRegistered(name) then PhysicsService:RegisterCollisionGroup(name) end
+end
+PhysicsService:CollisionGroupSetCollidable("GolfBalls", "GolfBalls", false)
+PhysicsService:CollisionGroupSetCollidable("GolfBalls", "GolfPlayers", false)
+
+local balls = Instance.new("Folder")
+balls.Name = "GolfBalls"
+balls.Parent = workspace
+
+local terrainOnly = RaycastParams.new()
+terrainOnly.FilterType = Enum.RaycastFilterType.Include
+terrainOnly.FilterDescendantsInstances = {Terrain}
+local ballRay = RaycastParams.new()
+ballRay.FilterType = Enum.RaycastFilterType.Exclude
+ballRay.FilterDescendantsInstances = {balls}
+ballRay.CollisionGroup = "GolfBalls"
+ballRay.RespectCanCollide = true
+ballRay.IgnoreWater = false
+
+local function groundAt(x, z)
+	local hit = workspace:Raycast(V(x, 800, z), V(0, -1600, 0), terrainOnly)
+	return hit and hit.Position or V(x, 0, z)
+end
+local function flatDist(a, b)
+	return V(a.X - b.X, 0, a.Z - b.Z).Magnitude
+end
+local function outOfMap(p)
+	return p.X < MAP_MIN.X or p.Z < MAP_MIN.Z or p.Y < MAP_MIN.Y or p.X > MAP_MAX.X or p.Z > MAP_MAX.Z or p.Y > MAP_MAX.Y
+end
+
+local cups = {}
+local function cupPos(n)
+	if cups[n] then return cups[n] end
+	local map = workspace:FindFirstChild("ValleyMap")
+	local group = map and map:FindFirstChild("Hole" .. n)
+	local cup = group and group:FindFirstChild("Cup")
+	cups[n] = cup and cup.Position or groundAt(HOLES[n][6], HOLES[n][7])
+	return cups[n]
+end
+local function teeSpot(n)
+	return groundAt(HOLES[n][4], HOLES[n][5]) + V(0, 0.5, 0)
+end
+
+local state = {}
+
+local function tell(player, text)
+	actionEvent:FireClient(player, "message", text)
+end
+local function updateInfo(player, s)
+	local h = HOLES[s.hole]
+	local score = 0
+	for n, strokes in s.scores do score += strokes - HOLES[n][2] end
+	player:SetAttribute("GolfHole", h[1])
+	player:SetAttribute("GolfPar", h[2])
+	player:SetAttribute("GolfYards", h[3])
+	player:SetAttribute("GolfStrokes", s.strokes)
+	player:SetAttribute("GolfScore", score)
+	s.ball:SetAttribute("Cup", cupPos(s.hole))
+end
+
+local function restAt(s, pos)
+	s.mode = "rest"
+	s.ball.AssemblyLinearVelocity = Vector3.zero
+	s.ball.AssemblyAngularVelocity = Vector3.zero
+	s.ball.Anchored = true
+	s.ball.CFrame = CFrame.new(pos)
+	s.ball:SetAttribute("Resting", true)
+	s.ball:SetAttribute("Done", false)
+end
+
+local function standBy(player, s)
+	local char = player.Character
+	if not (char and char:FindFirstChild("HumanoidRootPart")) then return end
+	local pos = s.ball.Position
+	local toCup = (cupPos(s.hole) - pos) * V(1, 0, 1)
+	toCup = toCup.Magnitude > 0.1 and toCup.Unit or V(0, 0, -1)
+	local stand = groundAt(pos.X - toCup.X * 5, pos.Z - toCup.Z * 5) + V(0, 3.5, 0)
+	char:PivotTo(CFrame.lookAt(stand, stand + toCup))
+	actionEvent:FireClient(player, "face", toCup)
+end
+
+local function startHole(player, s, n, teleport)
+	s.hole = n
+	s.strokes = 0
+	s.from = teeSpot(n)
+	restAt(s, s.from)
+	updateInfo(player, s)
+	if teleport then standBy(player, s) end
+end
+
+local NAMES = {[-3] = "Albatross!", [-2] = "Eagle!", [-1] = "Birdie!", [0] = "Par", [1] = "Bogey", [2] = "Double bogey"}
+local function finishHole(player, s, text)
+	s.mode = "holed"
+	s.ball:SetAttribute("Resting", false)
+	s.ball:SetAttribute("Done", true)
+	s.scores[s.hole] = s.strokes
+	updateInfo(player, s)
+	local nextHole = s.hole % 9 + 1
+	if s.hole == 9 then
+		local total, par = 0, 0
+		for n, strokes in s.scores do
+			total += strokes
+			par += HOLES[n][2]
+		end
+		local diff = total - par
+		text ..= string.format("\nRound over: %d (%s)", total, diff == 0 and "E" or diff > 0 and "+" .. diff or tostring(diff))
+	end
+	tell(player, text)
+	task.delay(4, function()
+		if state[player] ~= s or s.mode ~= "holed" then return end
+		if nextHole == 1 then s.scores = {} end
+		startHole(player, s, nextHole, true)
+	end)
+end
+
+local function holed(player, s)
+	restAt(s, cupPos(s.hole))
+	local diff = s.strokes - HOLES[s.hole][2]
+	finishHole(player, s, s.strokes == 1 and "HOLE IN ONE!!" or NAMES[diff] or ("+" .. diff))
+end
+
+local function checkPickUp(player, s)
+	if s.mode == "rest" and s.strokes >= MAX_STROKES then
+		finishHole(player, s, "Picked up after " .. MAX_STROKES)
+	end
+end
+
+local function penalty(player, s, text)
+	s.strokes += 1
+	restAt(s, s.from)
+	updateInfo(player, s)
+	tell(player, text)
+	checkPickUp(player, s)
+end
+
+local function launch(s, velocity)
+	s.ball.Anchored = false
+	s.ball:SetNetworkOwner(nil)
+	s.ball.AssemblyLinearVelocity = velocity
+	s.ball.AssemblyAngularVelocity = Vector3.zero
+	s.mode = "roll"
+	s.still = 0
+	s.timer = 0
+end
+
+swingEvent.OnServerEvent:Connect(function(player, dir, power, clubName)
+	local s = state[player]
+	local club = type(clubName) == "string" and CLUBS[clubName]
+	if not s or s.mode ~= "rest" or not club then return end
+	if typeof(dir) ~= "Vector3" or type(power) ~= "number" or power ~= power then return end
+	local flat = V(dir.X, 0, dir.Z)
+	if not (flat.Magnitude > 0.01 and flat.Magnitude < 1e6) then return end
+	flat = flat.Unit
+	power = math.clamp(power, 0.02, 1)
+	local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+	if not root or (root.Position - s.ball.Position).Magnitude > REACH then return end
+
+	s.strokes += 1
+	s.from = s.ball.Position
+	s.ball:SetAttribute("Resting", false)
+	updateInfo(player, s)
+	if club.roll then
+		local under = workspace:Raycast(s.ball.Position, V(0, -2, 0), ballRay)
+		local slow = (under and GROUND[under.Material] or OTHER).slow
+		launch(s, flat * math.min(math.sqrt(2 * slow * club.roll * power), MAX_PUTT_SPEED))
+	else
+		local a = math.rad(club.angle)
+		local speed = math.sqrt(club.carry * power * GRAVITY / math.sin(2 * a))
+		s.vel = flat * speed * math.cos(a) + V(0, speed * math.sin(a), 0)
+		s.mode = "flight"
+		s.timer = 0
+	end
+end)
+
+local lastAction = {}
+actionEvent.OnServerEvent:Connect(function(player, what)
+	local s = state[player]
+	if not s or os.clock() - (lastAction[player] or 0) < 0.4 then return end
+	lastAction[player] = os.clock()
+	if what == "goto" then
+		if s.mode ~= "flight" then standBy(player, s) end
+	elseif what == "drop" then
+		if s.mode == "rest" or s.mode == "roll" then penalty(player, s, "Replaying the shot. +1 stroke") end
+	elseif what == "next" or what == "prev" then
+		if s.mode ~= "holed" then
+			startHole(player, s, what == "next" and s.hole % 9 + 1 or (s.hole + 7) % 9 + 1, true)
+		end
+	end
+end)
+
+local function stepFlight(player, s, dt)
+	s.timer += dt
+	local from = s.ball.Position
+	s.vel += V(0, -GRAVITY * dt, 0)
+	local move = s.vel * dt
+	local hit = workspace:Raycast(from, move + move.Unit * 0.5, ballRay)
+	if not hit then
+		local to = from + move
+		if outOfMap(to) or s.timer > 15 then return penalty(player, s, "Out of bounds! +1 stroke") end
+		s.ball.CFrame = CFrame.new(to)
+		return
+	end
+	if HAZARD[hit.Material] then return penalty(player, s, "In the water! +1 stroke") end
+	if flatDist(hit.Position, cupPos(s.hole)) < CUP_RADIUS then return holed(player, s) end
+	local n = hit.Normal
+	local vn = n * s.vel:Dot(n)
+	local vt = s.vel - vn
+	local onTerrain = hit.Instance == Terrain
+	local keep = onTerrain and (GROUND[hit.Material] or OTHER).keep or 0.5
+	s.ball.CFrame = CFrame.new(hit.Position + n * 0.55)
+	launch(s, vt * keep - vn * (onTerrain and 0.25 or 0.45))
+end
+
+local function stepRoll(player, s, dt)
+	s.timer += dt
+	local ball = s.ball
+	local pos = ball.Position
+	if outOfMap(pos) then return penalty(player, s, "Out of bounds! +1 stroke") end
+	local v = ball.AssemblyLinearVelocity
+	local speed = V(v.X, 0, v.Z).Magnitude
+	local cup = cupPos(s.hole)
+	if flatDist(pos, cup) < CUP_RADIUS and math.abs(pos.Y - cup.Y) < 3 and speed < 45 then return holed(player, s) end
+	local under = workspace:Raycast(pos, V(0, -1.2, 0), ballRay)
+	if under then
+		if HAZARD[under.Material] then return penalty(player, s, "In the water! +1 stroke") end
+		if speed > 0 then
+			local keep = math.max(speed - (GROUND[under.Material] or OTHER).slow * dt, 0) / speed
+			ball.AssemblyLinearVelocity = V(v.X * keep, v.Y, v.Z * keep)
+		end
+	end
+	s.still = (under and speed < 0.8) and s.still + dt or 0
+	if s.still > 0.4 or s.timer > 25 then
+		restAt(s, ball.Position)
+		checkPickUp(player, s)
+	end
+end
+
+RunService.Heartbeat:Connect(function(dt)
+	for player, s in state do
+		if s.mode == "flight" then
+			stepFlight(player, s, dt)
+		elseif s.mode == "roll" then
+			stepRoll(player, s, dt)
+		end
+	end
+end)
+
+-- Players
+local function tagCharacter(char)
+	local function tag(d)
+		if d:IsA("BasePart") then d.CollisionGroup = "GolfPlayers" end
+	end
+	for _, d in char:GetDescendants() do tag(d) end
+	char.DescendantAdded:Connect(tag)
+end
+
+local function makeBall(player)
+	local ball = Instance.new("Part")
+	ball.Name = player.Name .. "_Ball"
+	ball.Shape = Enum.PartType.Ball
+	ball.Size = V(1, 1, 1)
+	ball.Color = Color3.fromRGB(250, 250, 250)
+	ball.Material = Enum.Material.SmoothPlastic
+	-- No friction: the script decides how fast it slows on each surface
+	ball.CustomPhysicalProperties = PhysicalProperties.new(1, 0, 0.3, 100, 1)
+	ball.CollisionGroup = "GolfBalls"
+	ball.Anchored = true
+	ball:SetAttribute("Owner", player.UserId)
+	local a0, a1 = Instance.new("Attachment"), Instance.new("Attachment")
+	a0.Position, a1.Position = V(0, 0.25, 0), V(0, -0.25, 0)
+	a0.Parent, a1.Parent = ball, ball
+	local trail = Instance.new("Trail")
+	trail.Attachment0, trail.Attachment1 = a0, a1
+	trail.Lifetime = 0.7
+	trail.FaceCamera = true
+	trail.Transparency = NumberSequence.new(0.3, 1)
+	trail.Parent = ball
+	ball.Parent = balls
+	return ball
+end
+
+local function playerAdded(player)
+	if state[player] then return end
+	local s = {ball = makeBall(player), scores = {}, hole = 1, strokes = 0}
+	state[player] = s
+	startHole(player, s, 1, false)
+	player.CharacterAdded:Connect(tagCharacter)
+	if player.Character then tagCharacter(player.Character) end
+end
+Players.PlayerAdded:Connect(playerAdded)
+for _, player in Players:GetPlayers() do playerAdded(player) end
+Players.PlayerRemoving:Connect(function(player)
+	local s = state[player]
+	state[player] = nil
+	lastAction[player] = nil
+	if s then s.ball:Destroy() end
+end)
+]==]
+server.Parent = SSS
+
+local client = Instance.new("LocalScript")
+client.Name = "GolfPlayClient"
+client.Source = [==[
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local folder = game:GetService("ReplicatedStorage"):WaitForChild("GolfPlay")
+local swingEvent = folder:WaitForChild("Swing")
+local actionEvent = folder:WaitForChild("Action")
+local player = Players.LocalPlayer
+local ball = workspace:WaitForChild("GolfBalls"):WaitForChild(player.Name .. "_Ball")
+local V = Vector3.new
+
+local CLUBS = { -- must match the server
+	{name = "Driver", carry = 460},
+	{name = "Iron", carry = 300},
+	{name = "Wedge", carry = 140},
+	{name = "Putter", roll = 90},
+}
+local STUDS_PER_YARD = 1.83
+local REACH = 14
+local CHARGE_TIME = 1.1 -- seconds from empty to full power
+local KEYS = {[Enum.KeyCode.One] = 1, [Enum.KeyCode.Two] = 2, [Enum.KeyCode.Three] = 3, [Enum.KeyCode.Four] = 4}
+
+local club, charging, chargeStart, power, aimDir = 1, false, 0, 0, V(0, 0, -1)
+local terrainOnly = RaycastParams.new()
+terrainOnly.FilterType = Enum.RaycastFilterType.Include
+terrainOnly.FilterDescendantsInstances = {workspace.Terrain}
+
+-- Screen
+local function make(class, props, parent)
+	local o = Instance.new(class)
+	for k, v in props do o[k] = v end
+	o.Parent = parent
+	return o
+end
+local gui = make("ScreenGui", {Name = "GolfHUD", ResetOnSpawn = false, IgnoreGuiInset = false})
+local dark = Color3.fromRGB(20, 45, 30)
+local card = make("Frame", {AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 8), Size = UDim2.new(0, 400, 0, 60), BackgroundColor3 = dark, BackgroundTransparency = 0.2}, gui)
+make("UICorner", {}, card)
+local line1 = make("TextLabel", {Position = UDim2.new(0, 40, 0, 4), Size = UDim2.new(1, -80, 0, 28), BackgroundTransparency = 1, TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold, TextScaled = true}, card)
+local line2 = make("TextLabel", {Position = UDim2.new(0, 40, 0, 32), Size = UDim2.new(1, -80, 0, 22), BackgroundTransparency = 1, TextColor3 = Color3.fromRGB(215, 230, 205), Font = Enum.Font.Gotham, TextScaled = true}, card)
+local function holeButton(text, x, action)
+	local b = make("TextButton", {Text = text, Position = UDim2.new(x, x == 0 and 6 or -36, 0, 15), Size = UDim2.new(0, 30, 0, 30), BackgroundColor3 = Color3.fromRGB(60, 95, 70), TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold, TextScaled = true}, card)
+	make("UICorner", {}, b)
+	b.Activated:Connect(function() actionEvent:FireServer(action) end)
+end
+holeButton("<", 0, "prev")
+holeButton(">", 1, "next")
+
+local bottom = make("Frame", {AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -12), Size = UDim2.new(0, 420, 0, 92), BackgroundColor3 = dark, BackgroundTransparency = 0.2}, gui)
+make("UICorner", {}, bottom)
+local clubLabel = make("TextLabel", {Position = UDim2.new(0, 10, 0, 6), Size = UDim2.new(1, -20, 0, 24), BackgroundTransparency = 1, TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold, TextScaled = true}, bottom)
+local bar = make("Frame", {Position = UDim2.new(0, 20, 0, 36), Size = UDim2.new(1, -40, 0, 18), BackgroundColor3 = Color3.fromRGB(40, 40, 40)}, bottom)
+make("UICorner", {}, bar)
+local fill = make("Frame", {Size = UDim2.fromScale(0, 1), BackgroundColor3 = Color3.fromRGB(240, 200, 60)}, bar)
+make("UICorner", {}, fill)
+local hint = make("TextLabel", {Position = UDim2.new(0, 10, 0, 60), Size = UDim2.new(1, -20, 0, 26), BackgroundTransparency = 1, TextColor3 = Color3.fromRGB(200, 215, 195), Font = Enum.Font.Gotham, TextScaled = true, TextWrapped = true}, bottom)
+local message = make("TextLabel", {AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.35), Size = UDim2.new(0, 520, 0, 110), BackgroundTransparency = 1, TextColor3 = Color3.new(1, 1, 1), TextStrokeTransparency = 0.3, Font = Enum.Font.GothamBlack, TextScaled = true, Visible = false}, gui)
+gui.Parent = player:WaitForChild("PlayerGui")
+
+-- Aim line and landing ring (only you see them)
+local function marker(size, shape)
+	return make("Part", {Anchored = true, CanCollide = false, CanQuery = false, CanTouch = false, CastShadow = false, Material = Enum.Material.Neon, Color = Color3.fromRGB(255, 230, 90), Transparency = 0.35, Size = size, Shape = shape})
+end
+local aimLine = marker(V(0.25, 0.1, 10), Enum.PartType.Block)
+local ring = marker(V(0.15, 6, 6), Enum.PartType.Cylinder)
+local highlight = make("Highlight", {FillColor = Color3.fromRGB(255, 230, 90), FillTransparency = 0.6, OutlineColor = Color3.new(1, 1, 1), DepthMode = Enum.HighlightDepthMode.AlwaysOnTop}, ball)
+
+local function distanceToPin()
+	local cup = ball:GetAttribute("Cup")
+	return cup and V(cup.X - ball.Position.X, 0, cup.Z - ball.Position.Z).Magnitude or 0
+end
+local function rootPart()
+	local char = player.Character
+	return char and char:FindFirstChild("HumanoidRootPart")
+end
+local function canSwing()
+	local root = rootPart()
+	return ball:GetAttribute("Resting") and root and (root.Position - ball.Position).Magnitude <= REACH
+end
+
+-- Pick a sensible club whenever the ball stops
+local function autoClub()
+	local d = distanceToPin()
+	local under = workspace:Raycast(ball.Position, V(0, -3, 0), terrainOnly)
+	if d < 45 or (under and under.Material == Enum.Material.Snow and d < 120) then
+		club = 4
+	elseif d < 170 then
+		club = 3
+	elseif d < 340 then
+		club = 2
+	else
+		club = 1
+	end
+end
+ball:GetAttributeChangedSignal("Resting"):Connect(function()
+	if ball:GetAttribute("Resting") then task.wait(0.1) autoClub() end
+end)
+ball:GetAttributeChangedSignal("Cup"):Connect(autoClub)
+autoClub()
+
+local messageId = 0
+actionEvent.OnClientEvent:Connect(function(kind, value)
+	if kind == "message" then
+		messageId += 1
+		local id = messageId
+		message.Text = value
+		message.Visible = true
+		task.delay(3.5, function()
+			if messageId == id then message.Visible = false end
+		end)
+	elseif kind == "face" then
+		task.wait(0.3)
+		local cam = workspace.CurrentCamera
+		local p = ball.Position
+		cam.CFrame = CFrame.lookAt(p - value * 18 + V(0, 8, 0), p + value * 40)
+	end
+end)
+
+local function isSwingInput(input)
+	return input.UserInputType == Enum.UserInputType.MouseButton1 or input.KeyCode == Enum.KeyCode.F
+end
+UIS.InputBegan:Connect(function(input, processed)
+	if processed then return end
+	if isSwingInput(input) then
+		if canSwing() then
+			charging = true
+			chargeStart = os.clock()
+		end
+	elseif KEYS[input.KeyCode] then
+		club = KEYS[input.KeyCode]
+	elseif input.KeyCode == Enum.KeyCode.T then
+		actionEvent:FireServer("goto")
+	elseif input.KeyCode == Enum.KeyCode.R then
+		actionEvent:FireServer("drop")
+	elseif input.KeyCode == Enum.KeyCode.LeftBracket then
+		actionEvent:FireServer("prev")
+	elseif input.KeyCode == Enum.KeyCode.RightBracket then
+		actionEvent:FireServer("next")
+	end
+end)
+UIS.InputEnded:Connect(function(input)
+	if not (charging and isSwingInput(input)) then return end
+	charging = false
+	if not canSwing() then return end
+	local root = rootPart()
+	root.CFrame = CFrame.lookAt(root.Position, root.Position + aimDir)
+	swingEvent:FireServer(aimDir, power, CLUBS[club].name)
+	power = 0
+end)
+
+local function yards(studs)
+	return math.floor(studs / STUDS_PER_YARD + 0.5)
+end
+RunService.RenderStepped:Connect(function()
+	local cam = workspace.CurrentCamera
+	local look = cam.CFrame.LookVector
+	local flat = V(look.X, 0, look.Z)
+	if flat.Magnitude > 0.01 then aimDir = flat.Unit end
+	if charging then
+		local t = ((os.clock() - chargeStart) / CHARGE_TIME) % 2
+		power = math.max(t <= 1 and t or 2 - t, 0.02)
+	end
+	fill.Size = UDim2.fromScale(charging and power or 0, 1)
+
+	local c = CLUBS[club]
+	local reach = c.carry or c.roll
+	local ready = canSwing()
+	if ready then
+		local dist = reach * (charging and power or 1)
+		local p = ball.Position
+		local mid = p + aimDir * 5.5 - V(0, 0.4, 0)
+		aimLine.CFrame = CFrame.lookAt(mid, mid + aimDir)
+		local target = p + aimDir * dist
+		local g = workspace:Raycast(target + V(0, 500, 0), V(0, -1000, 0), terrainOnly)
+		local size = math.clamp(dist * 0.035, 2, 14)
+		ring.Size = V(0.15, size, size)
+		ring.CFrame = CFrame.new(target.X, (g and g.Position.Y or p.Y) + 0.2, target.Z) * CFrame.Angles(0, 0, math.rad(90))
+		aimLine.Parent, ring.Parent = cam, cam
+	else
+		aimLine.Parent, ring.Parent = nil, nil
+	end
+
+	local score = player:GetAttribute("GolfScore") or 0
+	line1.Text = string.format("HOLE %d   PAR %d   %d YDS", player:GetAttribute("GolfHole") or 1, player:GetAttribute("GolfPar") or 4, player:GetAttribute("GolfYards") or 0)
+	line2.Text = string.format("Stroke %d   |   Score %s   |   %d yds to pin", player:GetAttribute("GolfStrokes") or 0, score == 0 and "E" or score > 0 and "+" .. score or tostring(score), yards(distanceToPin()))
+	clubLabel.Text = string.format("%d  %s  (up to %d yds)", club, c.name, yards(reach))
+	if ball:GetAttribute("Done") then
+		hint.Text = "Next hole coming up..."
+	elseif not ball:GetAttribute("Resting") then
+		hint.Text = "Ball's moving..."
+	elseif ready then
+		hint.Text = "Aim with the camera. Hold click to swing, let go at the power you want.\n1-4 clubs   T go to ball   R replay shot (+1)   [ ] change hole"
+	else
+		hint.Text = "Press T to go to your ball (the glowing one)"
+	end
+end)
+]==]
+client.Parent = SPS
+
+print("Golf ready: press Play, then T to go to your ball")

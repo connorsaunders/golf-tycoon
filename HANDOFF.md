@@ -7,13 +7,15 @@ Start with a run-down course and restore it into something spectacular. A better
 - Nine-hole run-down course on real elevation, with driving range, stream, dry pond and bridges
 - Derelict pro shop beside the range, plus a restored version in `ServerStorage > Unlocks`
 - Parking lot with moving cars, leafy trees and shrubs, rain, faster walking
-- Shop attendant, paying golfers, range golfers with a ball machine, and Cash
+- Shop attendant, paying golfers, range golfers with a ball machine, and Cash ($15 a round, one golfer a minute)
+- Playable golf (`09-play-golf.lua`): one ball per player, Driver/Iron/Wedge/Putter, hold-click power meter aimed with the camera, landing ring, surface-based roll, water and out-of-bounds penalties, scores for all nine holes
 
 ## What is confirmed
 - The users confirmed the deadly block, the first pro shop build and the first run-down pass.
 - Everything else was checked only with generated previews and simulations, or not at all. **Ask which build scripts have actually been run in Studio and what worked.**
 
 ## Decisions
+- Focus is now on playing the course. `09-play-golf.lua` switches the tycoon scripts off (not deleted); set `GolfTycoon` and `GolfersClient` Enabled to turn them back on.
 - Start very small: about one golfer a minute at rating 1.
 - No upgrade buttons for now. A working version is in `archive/with-upgrades/`.
 - Mini golf was removed.
@@ -21,7 +23,8 @@ Start with a run-down course and restore it into something spectacular. A better
 
 ## Known gaps
 - Cash and progress do not save
-- Players cannot play golf on this map yet (the swing prototype is in `archive/`)
+- The golf ball's flight is moved by the server, so it may look a little jumpy. Mobile has no swing controls yet
+- Mud (stream and pond beds) counts as water
 - Golfers are not solid, can overlap, and walk straight between holes
 - Golfers do not step out of the cars
 - The large numbers of parts and foliage have not been tested on phones
@@ -29,6 +32,6 @@ Start with a run-down course and restore it into something spectacular. A better
 ## Suggested next steps
 1. Run the latest scripts and fix whatever breaks
 2. Saving
-3. A playable swing with one ball per player, using the hilly terrain
+3. Tune club distances and roll in `09-play-golf.lua` after playing it
 4. Upgrades that raise `CourseRating`
 5. Choose a fictional course name and an original logo
