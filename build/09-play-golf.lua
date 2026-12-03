@@ -521,7 +521,8 @@ local RIGHT_KEYS = {Enum.KeyCode.D, Enum.KeyCode.Right}
 local club, charging, chargeStart, power, aimDir = 1, false, 0, 0, V(0, 0, -1)
 local swinging, drawing, aimLocked, savedSpeed = false, false, false, nil
 local ballCam = true -- follow the ball after you hit it (C or the button switches it)
-local followBall, followStart, followRestAt, camPos, lastBallPos, lastBallDir = false, 0, nil, nil, nil, nil
+local followBall, followStart, followRestAt, lastBallPos, lastBallDir, camDir = false, 0, nil, nil, nil, nil
+local addressCam = false -- camera sits behind the ball while you're addressing it
 local terrainOnly = RaycastParams.new()
 terrainOnly.FilterType = Enum.RaycastFilterType.Include
 terrainOnly.FilterDescendantsInstances = {workspace.Terrain}
@@ -562,6 +563,10 @@ make("UICorner", {}, camButton)
 local function toggleBallCam()
 	ballCam = not ballCam
 	camButton.Text = ballCam and "  Ball cam: ON (C)  " or "  Ball cam: OFF (C)  "
+	if not ballCam and followBall then
+		followBall = false
+		if not addressCam then workspace.CurrentCamera.CameraType = Enum.CameraType.Custom end
+	end
 end
 ballCam = not ballCam
 toggleBallCam()
@@ -786,7 +791,7 @@ local function startAddress()
 	local cup = ball:GetAttribute("Cup")
 	local toPin = cup and V(cup.X - ball.Position.X, 0, cup.Z - ball.Position.Z)
 	if toPin and toPin.Magnitude > 0.1 then aimDir = toPin.Unit end
-	aimLocked, drawing = true, true
+	aimLocked, drawing, addressCam = true, true, true
 	lockMovement(true)
 	workspace.CurrentCamera.CameraType = Enum.CameraType.Scriptable
 	play("Draw", 0, {
@@ -797,7 +802,7 @@ local function startAddress()
 end
 -- Step away: put the club back in the bag
 local function endAim(fromAddress)
-	aimLocked, drawing, charging = false, false, false
+	aimLocked, drawing, charging, addressCam = false, false, false, false
 	lockMovement(false)
 	if not followBall then workspace.CurrentCamera.CameraType = Enum.CameraType.Custom end
 	play("Stow", fromAddress and 1 or 0, {
@@ -808,7 +813,7 @@ end
 local function startFollow(dir)
 	local cam = workspace.CurrentCamera
 	followBall, followStart, followRestAt = true, os.clock(), nil
-	camPos, lastBallPos, lastBallDir = cam.CFrame.Position, ball.Position, dir
+	lastBallPos, lastBallDir, camDir = ball.Position, dir, dir
 	cam.CameraType = Enum.CameraType.Scriptable
 end
 local function held(keys)
@@ -884,7 +889,13 @@ UIS.InputEnded:Connect(function(input)
 		eventAt = impactTime(name),
 		event = function()
 			swingEvent:FireServer(dir, strength, name)
-			if ballCam then startFollow(dir) end
+			-- Ball cam on: follow it until it stops. Off: straight back to your character.
+			addressCam = false
+			if ballCam then
+				startFollow(dir)
+			else
+				workspace.CurrentCamera.CameraType = Enum.CameraType.Custom
+			end
 		end,
 		onDone = function()
 			swinging = false
@@ -894,7 +905,7 @@ UIS.InputEnded:Connect(function(input)
 	power = 0
 end)
 player.CharacterAdded:Connect(function()
-	swinging, drawing, charging, aimLocked, savedSpeed, followBall = false, false, false, false, nil, false
+	swinging, drawing, charging, aimLocked, savedSpeed, followBall, addressCam = false, false, false, false, nil, false, false
 	workspace.CurrentCamera.CameraType = Enum.CameraType.Custom
 end)
 
@@ -926,19 +937,21 @@ RunService.RenderStepped:Connect(function(dt)
 		local moved = (p - lastBallPos) * V(1, 0, 1)
 		if moved.Magnitude > 0.05 then lastBallDir = moved.Unit end
 		lastBallPos = p
-		camPos = camPos:Lerp(p - lastBallDir * 18 + V(0, 7, 0), 1 - math.exp(-5 * dt))
-		cam.CFrame = CFrame.lookAt(camPos, p)
+		-- Stay right behind the ball the whole way; only the direction eases round on turns
+		camDir = camDir:Lerp(lastBallDir, 1 - math.exp(-3 * dt))
+		if camDir.Magnitude > 0.01 then camDir = camDir.Unit else camDir = lastBallDir end
+		cam.CFrame = CFrame.lookAt(p - camDir * 16 + V(0, 6, 0), p + camDir * 10)
 		local settled = ball:GetAttribute("Resting") or ball:GetAttribute("Done")
 		if settled and os.clock() - followStart > 0.5 then
 			followRestAt = followRestAt or os.clock()
 		else
 			followRestAt = nil
 		end
-		if (followRestAt and os.clock() - followRestAt > 1.5) or os.clock() - followStart > 30 then
+		if (followRestAt and os.clock() - followRestAt > 1) or os.clock() - followStart > 40 then
 			followBall = false
-			if not aimLocked then cam.CameraType = Enum.CameraType.Custom end
+			if not addressCam then cam.CameraType = Enum.CameraType.Custom end
 		end
-	elseif aimLocked then
+	elseif addressCam then
 		local p = ball.Position
 		cam.CFrame = CFrame.lookAt(p - aimDir * 16 + V(0, 6, 0), p + aimDir * 40)
 	else
