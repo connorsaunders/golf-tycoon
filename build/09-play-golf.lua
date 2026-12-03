@@ -1030,9 +1030,14 @@ RunService.RenderStepped:Connect(function(dt)
 		-- W/S, the arrow keys, the scroll wheel or right-drag up and down raise the view toward top-down
 		viewTarget = math.clamp(viewTarget + ((held(UP_KEYS) and 1 or 0) - (held(DOWN_KEYS) and 1 or 0)) * VIEW_SPEED * dt, 0, 1)
 		viewHeight += (viewTarget - viewHeight) * (1 - math.exp(-8 * dt))
+		-- Swing the camera up over you and the ball: low and behind at 0, nearly overhead at 1
 		local p, t = ball.Position, viewHeight
-		local eye = p - aimDir * (16 * (1 - t)) + aimDir * (20 * t) + V(0, 6 + 140 * t, 0)
-		cam.CFrame = CFrame.lookAt(eye, p + aimDir * (40 + 100 * t))
+		local root = rootPart()
+		local focus = (root and p:Lerp(root.Position, 0.5) or p) + V(0, 2, 0)
+		local pitch = math.rad(15 + 65 * t)
+		local dist = 18 + 10 * t
+		local eye = focus - aimDir * (math.cos(pitch) * dist) + V(0, math.sin(pitch) * dist, 0)
+		cam.CFrame = CFrame.lookAt(eye, (p + aimDir * 40):Lerp(focus + aimDir * 2, t))
 	else
 		local look = cam.CFrame.LookVector
 		local flat = V(look.X, 0, look.Z)
