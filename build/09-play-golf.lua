@@ -74,6 +74,8 @@ local GROUND = {
 local OTHER = {keep = 0.2, slow = 40}
 local HAZARD = {[M.Mud] = true, [M.Water] = true}
 local MAP_MIN, MAP_MAX = V(-560, -300, -432), V(680, 2000, 1012)
+local MAX_WIND = 20 -- mph
+local WIND_PUSH = 0.7 -- how hard each mph pushes a ball in the air (studs per second, every second)
 
 -- {number, par, yards, tee x, tee z, green x, green z}
 local HOLES = {
@@ -134,6 +136,21 @@ local function teeSpot(n)
 end
 
 local state = {}
+local rng = Random.new()
+
+-- Wind: new for every hole, shifts a little after each shot. Stored as direction * mph.
+local function setWind(player, s, dir, mph)
+	s.wind = dir * math.floor(math.clamp(mph, 0, MAX_WIND) + 0.5)
+	player:SetAttribute("Wind", s.wind)
+end
+local function newWind(player, s)
+	local a = rng:NextNumber(0, math.pi * 2)
+	setWind(player, s, V(math.cos(a), 0, math.sin(a)), MAX_WIND * rng:NextNumber() ^ 1.5)
+end
+local function shiftWind(player, s)
+	local dir = s.wind.Magnitude > 0.1 and s.wind.Unit or V(1, 0, 0)
+	setWind(player, s, CFrame.Angles(0, math.rad(rng:NextNumber(-15, 15)), 0) * dir, s.wind.Magnitude + rng:NextNumber(-2, 2))
+end
 
 local function tell(player, text)
 	actionEvent:FireClient(player, "message", text)
@@ -174,6 +191,7 @@ end
 local function startHole(player, s, n, teleport)
 	s.hole = n
 	s.strokes = 0
+	newWind(player, s)
 	s.from = teeSpot(n)
 	restAt(s, s.from)
 	updateInfo(player, s)
@@ -283,7 +301,7 @@ end)
 local function stepFlight(player, s, dt)
 	s.timer += dt
 	local from = s.ball.Position
-	s.vel += V(0, -GRAVITY * dt, 0)
+	s.vel += (V(0, -GRAVITY, 0) + s.wind * WIND_PUSH) * dt
 	local move = s.vel * dt
 	local hit = workspace:Raycast(from, move + move.Unit * 0.5, ballRay)
 	if not hit then
@@ -323,6 +341,7 @@ local function stepRoll(player, s, dt)
 	s.still = (under and speed < 0.8) and s.still + dt or 0
 	if s.still > 0.4 or s.timer > 25 then
 		restAt(s, ball.Position)
+		shiftWind(player, s)
 		checkPickUp(player, s)
 	end
 end
@@ -579,6 +598,50 @@ local function marker(size, shape)
 end
 local aimLine = marker(V(0.25, 0.1, 10), Enum.PartType.Block)
 local ring = marker(V(0.15, 6, 6), Enum.PartType.Cylinder)
+-- Wind arrow over the ball and a readout, shown while you're addressing the ball
+local function windPart(size)
+	return make("Part", {Anchored = true, CanCollide = false, CanQuery = false, CanTouch = false, CastShadow = false, Material = Enum.Material.Neon, Transparency = 0.15, Size = size})
+end
+local windShaft = windPart(V(0.35, 0.35, 4))
+local windHeads = {windPart(V(0.35, 0.35, 1.6)), windPart(V(0.35, 0.35, 1.6))}
+local windLabel = make("TextLabel", {AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 74), Size = UDim2.new(0, 340, 0, 32), BackgroundColor3 = dark, BackgroundTransparency = 0.2, TextColor3 = white, Font = Enum.Font.GothamBold, TextScaled = true, Visible = false}, gui)
+make("UICorner", {}, windLabel)
+local function windColor(mph)
+	return mph < 6 and Color3.fromRGB(120, 220, 120) or mph < 13 and Color3.fromRGB(240, 200, 60) or Color3.fromRGB(235, 90, 70)
+end
+local function showWind(visible)
+	local wind = player:GetAttribute("Wind")
+	local mph = typeof(wind) == "Vector3" and wind.Magnitude or 0
+	windLabel.Visible = visible
+	local parent = (visible and mph >= 1) and workspace.CurrentCamera or nil
+	windShaft.Parent = parent
+	for _, h in windHeads do h.Parent = parent end
+	if not visible then return end
+	if mph < 1 then
+		windLabel.Text = "  WIND  calm  "
+		windLabel.TextColor3 = windColor(0)
+		return
+	end
+	local dir = wind.Unit
+	local along = dir:Dot(aimDir)
+	local across = dir:Dot(aimDir:Cross(Vector3.yAxis))
+	local words = along > 0.7 and "helping (tailwind)" or along < -0.7 and "into you (headwind)" or across > 0 and "left to right" or "right to left"
+	windLabel.Text = string.format("  WIND  %d mph  %s  ", math.floor(mph + 0.5), words)
+	windLabel.TextColor3 = windColor(mph)
+	-- Arrow floats above the line of the shot, pointing where the wind blows; longer = stronger
+	local len = 2 + mph * 0.35
+	local center = ball.Position + aimDir * 8 + V(0, 5, 0)
+	windShaft.Size = V(0.35, 0.35, len)
+	windShaft.CFrame = CFrame.lookAt(center, center + dir)
+	local tip = center + dir * len / 2
+	for i, h in windHeads do
+		local back = CFrame.Angles(0, math.rad(i == 1 and 150 or -150), 0) * dir
+		local mid = tip + back * 0.7
+		h.CFrame = CFrame.lookAt(mid, mid + back)
+	end
+	for _, p in {windShaft, windHeads[1], windHeads[2]} do p.Color = windColor(mph) end
+end
+
 make("Highlight", {FillColor = Color3.fromRGB(255, 230, 90), FillTransparency = 0.6, OutlineColor = white, DepthMode = Enum.HighlightDepthMode.AlwaysOnTop}, ball)
 
 local function distanceToPin()
@@ -959,6 +1022,8 @@ RunService.RenderStepped:Connect(function(dt)
 		local flat = V(look.X, 0, look.Z)
 		if flat.Magnitude > 0.01 then aimDir = flat.Unit end
 	end
+
+	showWind(aimLocked)
 
 	-- Every animation being shown
 	local after = {}

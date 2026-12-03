@@ -10,6 +10,7 @@ Start with a run-down course and restore it into something spectacular. A better
 - Shop attendant, paying golfers, range golfers with a ball machine, and Cash ($15 a round, one golfer a minute)
 - Playable golf (`09-play-golf.lua`): one ball per player, Driver/Iron/Wedge/Putter, hold-click power meter aimed with the camera, landing ring, surface-based roll, water and out-of-bounds penalties, scores for all nine holes
 - Golf bag on every player's back. Address the ball with E or a click: the player reaches into the bag (Draw), the club appears in hand, position locks, A/D aim. After the swing, or E to step away, the club goes back (Stow). The club is only in hand while addressing (`Holding` attribute, server welds it)
+- Wind: new random direction and speed (0-20 mph, mostly light) each hole, shifts a little after each shot. Pushes the ball only while it's in the air (`WIND_PUSH`, `MAX_WIND` in the server). Shown while addressing as a floating arrow (green/yellow/red by strength) and a readout under the top card. The landing ring does not include wind on purpose
 - Ball cam toggle (C or the bottom-right button): the camera follows the ball after impact until it settles, otherwise the normal camera returns after the swing
 - Animations are done in code by writing joint `Transform` every PreSimulation (after Roblox's animations), for Motor6D and AnimationConstraint, R15 and R6 (R6 has no elbows). Poses: `ADDRESS`, `TOP`, `FINISH`, `PUTT`, `BAG_REACH` in `GolfPlayClient`
 
