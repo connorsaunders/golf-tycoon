@@ -536,6 +536,10 @@ local TURN_SPEED = 50 -- degrees a second when aiming with A/D or the arrow keys
 local KEYS = {[Enum.KeyCode.One] = 1, [Enum.KeyCode.Two] = 2, [Enum.KeyCode.Three] = 3, [Enum.KeyCode.Four] = 4}
 local LEFT_KEYS = {Enum.KeyCode.A, Enum.KeyCode.Left}
 local RIGHT_KEYS = {Enum.KeyCode.D, Enum.KeyCode.Right}
+local UP_KEYS = {Enum.KeyCode.W, Enum.KeyCode.Up}
+local DOWN_KEYS = {Enum.KeyCode.S, Enum.KeyCode.Down}
+local VIEW_SPEED = 0.8 -- how fast W/S raise and lower the aiming camera
+local viewHeight, viewTarget = 0, 0 -- 0 = low behind the ball, 1 = high looking down the hole
 
 local club, charging, chargeStart, power, aimDir = 1, false, 0, 0, V(0, 0, -1)
 local swinging, drawing, aimLocked, savedSpeed = false, false, false, nil
@@ -938,6 +942,14 @@ UIS.InputBegan:Connect(function(input, processed)
 		end
 	end
 end)
+UIS.InputChanged:Connect(function(input, processed)
+	if not addressCam or processed then return end
+	if input.UserInputType == Enum.UserInputType.MouseWheel then
+		viewTarget = math.clamp(viewTarget + input.Position.Z * 0.08, 0, 1)
+	elseif input.UserInputType == Enum.UserInputType.MouseMovement and UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then
+		viewTarget = math.clamp(viewTarget + input.Delta.Y * 0.004, 0, 1)
+	end
+end)
 UIS.InputEnded:Connect(function(input)
 	if not (charging and isSwingInput(input)) then return end
 	charging = false
@@ -1015,8 +1027,12 @@ RunService.RenderStepped:Connect(function(dt)
 			if not addressCam then cam.CameraType = Enum.CameraType.Custom end
 		end
 	elseif addressCam then
-		local p = ball.Position
-		cam.CFrame = CFrame.lookAt(p - aimDir * 16 + V(0, 6, 0), p + aimDir * 40)
+		-- W/S, the arrow keys, the scroll wheel or right-drag up and down raise the view toward top-down
+		viewTarget = math.clamp(viewTarget + ((held(UP_KEYS) and 1 or 0) - (held(DOWN_KEYS) and 1 or 0)) * VIEW_SPEED * dt, 0, 1)
+		viewHeight += (viewTarget - viewHeight) * (1 - math.exp(-8 * dt))
+		local p, t = ball.Position, viewHeight
+		local eye = p - aimDir * (16 * (1 - t)) + aimDir * (20 * t) + V(0, 6 + 140 * t, 0)
+		cam.CFrame = CFrame.lookAt(eye, p + aimDir * (40 + 100 * t))
 	else
 		local look = cam.CFrame.LookVector
 		local flat = V(look.X, 0, look.Z)
@@ -1080,7 +1096,7 @@ RunService.RenderStepped:Connect(function(dt)
 	elseif drawing then
 		hint.Text = "Grabbing a club..."
 	elseif aimLocked then
-		hint.Text = "A / D (or arrow keys) to aim. Hold click to charge, let go to swing.\nE to step away."
+		hint.Text = "A / D to aim. W / S (or scroll) to look higher or lower.\nHold click to charge, let go to swing. E to step away."
 	elseif ready then
 		hint.Text = "Press E or click to address the ball.\n1-4 clubs   T go to ball   R replay (+1)   C ball cam   [ ] hole"
 	else
