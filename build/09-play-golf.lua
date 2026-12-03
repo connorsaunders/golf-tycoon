@@ -85,6 +85,9 @@ local GROUND = {
 local OTHER = {keep = 0.2, slow = 40}
 local HAZARD = {[M.Mud] = true, [M.Water] = true}
 local MAP_MIN, MAP_MAX = V(-560, -300, -432), V(680, 2000, 1012)
+local SWEET_SPOT = 0.85 -- power above this (the red part of the bar) sends the ball offline
+local MAX_MISS_ANGLE = 6 -- degrees offline at full power
+local MAX_CURVE = 12 -- sideways curve at full power (studs per second, every second, in the air)
 local MAX_WIND = 20 -- mph
 local WIND_PUSH = 0.7 -- how hard each mph pushes a ball in the air (studs per second, every second)
 
@@ -280,6 +283,16 @@ swingEvent.OnServerEvent:Connect(function(player, dir, power, clubName)
 	s.from = s.ball.Position
 	s.ball:SetAttribute("Resting", false)
 	updateInfo(player, s)
+	-- Swinging too hard: the ball starts offline and curves further the same way
+	local over = math.max(power - SWEET_SPOT, 0) / (1 - SWEET_SPOT)
+	s.curve = Vector3.zero
+	if over > 0 then
+		local side = rng:NextNumber() < 0.5 and -1 or 1 -- 1 = right, -1 = left
+		local miss = MAX_MISS_ANGLE * over ^ 1.5 * (club.roll and 0.5 or 1)
+		flat = CFrame.Angles(0, -side * math.rad(miss), 0) * flat
+		if not club.roll then s.curve = flat:Cross(Vector3.yAxis) * side * MAX_CURVE * over end
+		tell(player, side > 0 and "Swung too hard!\nIt's going right..." or "Swung too hard!\nIt's going left...")
+	end
 	if club.roll then
 		local under = workspace:Raycast(s.ball.Position, V(0, -2, 0), ballRay)
 		local slow = (under and GROUND[under.Material] or OTHER).slow
@@ -312,7 +325,7 @@ end)
 local function stepFlight(player, s, dt)
 	s.timer += dt
 	local from = s.ball.Position
-	s.vel += (V(0, -GRAVITY, 0) + s.wind * WIND_PUSH) * dt
+	s.vel += (V(0, -GRAVITY, 0) + s.wind * WIND_PUSH + s.curve) * dt
 	local move = s.vel * dt
 	local hit = workspace:Raycast(from, move + move.Unit * 0.5, ballRay)
 	if not hit then
@@ -616,7 +629,11 @@ for i, text in {"<", ">"} do
 end
 local bar = make("Frame", {Position = UDim2.new(0, 20, 0, 36), Size = UDim2.new(1, -40, 0, 18), BackgroundColor3 = Color3.fromRGB(40, 40, 40)}, bottom)
 make("UICorner", {}, bar)
-local fill = make("Frame", {Size = UDim2.fromScale(0, 1), BackgroundColor3 = Color3.fromRGB(240, 200, 60)}, bar)
+local SWEET_SPOT = 0.85 -- must match the server: past this the shot goes left or right
+local POWER_COLOR, DANGER_COLOR = Color3.fromRGB(240, 200, 60), Color3.fromRGB(230, 70, 60)
+make("Frame", {Position = UDim2.fromScale(SWEET_SPOT, 0), Size = UDim2.fromScale(1 - SWEET_SPOT, 1), BackgroundColor3 = DANGER_COLOR, BackgroundTransparency = 0.55, BorderSizePixel = 0, ZIndex = 1}, bar)
+local fill = make("Frame", {Size = UDim2.fromScale(0, 1), BackgroundColor3 = POWER_COLOR, ZIndex = 2}, bar)
+make("Frame", {Position = UDim2.new(SWEET_SPOT, -1, 0, -3), Size = UDim2.new(0, 3, 1, 6), BackgroundColor3 = white, BorderSizePixel = 0, ZIndex = 3}, bar)
 make("UICorner", {}, fill)
 local hint = make("TextLabel", {Position = UDim2.new(0, 10, 0, 60), Size = UDim2.new(1, -20, 0, 26), BackgroundTransparency = 1, TextColor3 = Color3.fromRGB(200, 215, 195), Font = Enum.Font.Gotham, TextScaled = true, TextWrapped = true}, bottom)
 local message = make("TextLabel", {AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.35), Size = UDim2.new(0, 520, 0, 110), BackgroundTransparency = 1, TextColor3 = white, TextStrokeTransparency = 0.3, Font = Enum.Font.GothamBlack, TextScaled = true, Visible = false}, gui)
@@ -1048,6 +1065,7 @@ RunService.RenderStepped:Connect(function(dt)
 		power = math.max(t <= 1 and t or 2 - t, 0.02)
 	end
 	fill.Size = UDim2.fromScale(charging and power or 0, 1)
+	fill.BackgroundColor3 = (charging and power > SWEET_SPOT) and DANGER_COLOR or POWER_COLOR
 
 	-- Standing over the ball: only aiming left and right
 	if aimLocked and not swinging then
@@ -1150,7 +1168,7 @@ RunService.RenderStepped:Connect(function(dt)
 	elseif not ball:GetAttribute("Resting") then
 		hint.Text = "Ball's moving..."
 	elseif charging then
-		hint.Text = "Let go of the click to swing!\nA / D still aims."
+		hint.Text = power > SWEET_SPOT and "Too hard! In the red the ball goes left or right." or "Let go before the white line for a straight shot.\nA / D still aims."
 	elseif drawing then
 		hint.Text = "Grabbing a club..."
 	elseif aimLocked then
