@@ -1,4 +1,4 @@
--- Play the course: your own ball, a golf bag, four clubs, swing animations, ball cam and a scorecard for all nine holes.
+-- Play the course: your own ball, a golf bag with 14 clubs, swing animations, ball cam and a scorecard for all nine holes.
 -- Paste into the Studio Command Bar while the game is stopped. Run after 03-course-hills.lua. Safe to rerun.
 -- Also turns off the tycoon (golfers and money) and the old swing prototype. They are switched off, not deleted.
 local RS = game:GetService("ReplicatedStorage")
@@ -55,11 +55,22 @@ local REACH = 14 -- how close you must stand to hit your ball
 local MAX_STROKES = 10 -- pick up after this many
 local CUP_RADIUS = 1.9
 local MAX_PUTT_SPEED = 60
-local CLUBS = { -- carry is in studs (about 1.83 studs per yard)
-	Driver = {carry = 460, angle = 13},
-	Iron = {carry = 300, angle = 24},
-	Wedge = {carry = 140, angle = 45},
-	Putter = {roll = 90},
+-- 14 clubs. carry is in studs (about 1.83 studs per yard); angle is how high it launches.
+local CLUBS = {
+	["Driver"] = {carry = 458, angle = 13}, -- 250 yds
+	["3 Wood"] = {carry = 412, angle = 15}, -- 225
+	["5 Wood"] = {carry = 384, angle = 17}, -- 210
+	["4 Hybrid"] = {carry = 357, angle = 19}, -- 195
+	["5 Iron"] = {carry = 329, angle = 20}, -- 180
+	["6 Iron"] = {carry = 311, angle = 22}, -- 170
+	["7 Iron"] = {carry = 293, angle = 24}, -- 160
+	["8 Iron"] = {carry = 275, angle = 27}, -- 150
+	["9 Iron"] = {carry = 256, angle = 30}, -- 140
+	["Pitching Wedge"] = {carry = 229, angle = 34}, -- 125
+	["Gap Wedge"] = {carry = 201, angle = 38}, -- 110
+	["Sand Wedge"] = {carry = 165, angle = 42}, -- 90
+	["Lob Wedge"] = {carry = 128, angle = 48}, -- 70
+	["Putter"] = {roll = 90},
 }
 local M = Enum.Material
 -- keep: how much speed the ball keeps along the ground when it lands. slow: how fast it stops rolling.
@@ -357,12 +368,23 @@ RunService.Heartbeat:Connect(function(dt)
 end)
 
 -- The club in your hands
-local CLUB_LOOK = {
-	Driver = {length = 3.8, head = V(0.4, 0.35, 0.75), color = Color3.fromRGB(35, 35, 40)},
-	Iron = {length = 3.6, head = V(0.12, 0.38, 0.6), color = Color3.fromRGB(190, 195, 200)},
-	Wedge = {length = 3.5, head = V(0.12, 0.45, 0.55), color = Color3.fromRGB(170, 145, 115)},
-	Putter = {length = 3.3, head = V(0.3, 0.2, 0.65), color = Color3.fromRGB(150, 150, 160)},
+local HEADS = {
+	wood = {head = V(0.4, 0.35, 0.75), color = Color3.fromRGB(35, 35, 40)},
+	hybrid = {head = V(0.3, 0.32, 0.6), color = Color3.fromRGB(70, 70, 80)},
+	iron = {head = V(0.12, 0.38, 0.6), color = Color3.fromRGB(190, 195, 200)},
+	wedge = {head = V(0.12, 0.45, 0.55), color = Color3.fromRGB(170, 145, 115)},
+	putter = {head = V(0.3, 0.2, 0.65), color = Color3.fromRGB(150, 150, 160)},
 }
+local CLUB_ORDER = { -- {name, kind, shaft length}
+	{"Driver", "wood", 3.8}, {"3 Wood", "wood", 3.7}, {"5 Wood", "wood", 3.65}, {"4 Hybrid", "hybrid", 3.6},
+	{"5 Iron", "iron", 3.6}, {"6 Iron", "iron", 3.58}, {"7 Iron", "iron", 3.55}, {"8 Iron", "iron", 3.52}, {"9 Iron", "iron", 3.5},
+	{"Pitching Wedge", "wedge", 3.48}, {"Gap Wedge", "wedge", 3.46}, {"Sand Wedge", "wedge", 3.44}, {"Lob Wedge", "wedge", 3.42},
+	{"Putter", "putter", 3.3},
+}
+local CLUB_LOOK = {}
+for _, c in CLUB_ORDER do
+	CLUB_LOOK[c[1]] = {length = c[3], head = HEADS[c[2]].head, color = HEADS[c[2]].color, kind = c[2]}
+end
 local CLUB_TILT = math.rad(35) -- shaft points this much further forward than the arm
 local HEAD_TURN = math.rad(-50) -- lays the head flat on the ground at address
 local function weldPiece(model, anchor, base, name, size, offset, color, material, shape)
@@ -416,13 +438,14 @@ local function wearBag(char)
 	weldPiece(bag, torso, base, "Rim", V(0.3, 1.25, 1.25), CFrame.new(0, 1.5, 0) * upright, trim, Enum.Material.SmoothPlastic, Enum.PartType.Cylinder)
 	weldPiece(bag, torso, base, "Base", V(0.3, 1.2, 1.2), CFrame.new(0, -1.5, 0) * upright, trim, Enum.Material.SmoothPlastic, Enum.PartType.Cylinder)
 	weldPiece(bag, torso, base, "Pocket", V(0.5, 1.3, 0.25), CFrame.new(0, -0.2, 0.6), Color3.fromRGB(95, 22, 30), Enum.Material.Fabric)
-	local i = 0
-	for _, name in {"Driver", "Iron", "Wedge", "Putter"} do
-		local look = CLUB_LOOK[name]
-		local x, z = -0.3 + i * 0.2, i % 2 == 0 and -0.15 or 0.15
-		weldPiece(bag, torso, base, name .. "Shaft", V(0.08, 1, 0.08), CFrame.new(x, 2, z), Color3.fromRGB(205, 205, 210), Enum.Material.Metal)
-		weldPiece(bag, torso, base, name .. "Top", look.head * 0.8, CFrame.new(x, 2.55, z) * CFrame.Angles(math.rad(90), 0, 0), look.color, Enum.Material.Metal)
-		i += 1
+	-- All 14 club tops in rows: woods (tallest) nearest your back, then irons, wedges and putter
+	for i, c in CLUB_ORDER do
+		local look = CLUB_LOOK[c[1]]
+		local slot = i - 1
+		local x, z = -0.33 + (slot % 4) * 0.22, -0.3 + math.floor(slot / 4) * 0.2
+		local up = look.kind == "wood" and 2.75 or look.kind == "hybrid" and 2.6 or 2.45
+		weldPiece(bag, torso, base, c[1] .. " Shaft", V(0.07, up - 1.3, 0.07), CFrame.new(x, 1.3 + (up - 1.3) / 2, z), Color3.fromRGB(205, 205, 210), Enum.Material.Metal)
+		weldPiece(bag, torso, base, c[1] .. " Top", look.head * 0.6, CFrame.new(x, up + 0.1, z) * CFrame.Angles(math.rad(90), 0, 0), look.color, Enum.Material.Metal)
 	end
 	bag.Parent = char
 end
@@ -523,17 +546,27 @@ local player = Players.LocalPlayer
 local ball = workspace:WaitForChild("GolfBalls"):WaitForChild(player.Name .. "_Ball")
 local V = Vector3.new
 
-local CLUBS = { -- must match the server
-	{name = "Driver", carry = 460},
-	{name = "Iron", carry = 300},
-	{name = "Wedge", carry = 140},
-	{name = "Putter", roll = 90},
+-- Must match the server's distances. stand = studs from the ball to you; size = how big the swing is
+local CLUBS = {
+	{name = "Driver", short = "D", carry = 458, kind = "wood", stand = 3.8, size = 1},
+	{name = "3 Wood", short = "3W", carry = 412, kind = "wood", stand = 3.75, size = 1},
+	{name = "5 Wood", short = "5W", carry = 384, kind = "wood", stand = 3.7, size = 0.97},
+	{name = "4 Hybrid", short = "4H", carry = 357, kind = "hybrid", stand = 3.65, size = 0.95},
+	{name = "5 Iron", short = "5i", carry = 329, kind = "iron", stand = 3.62, size = 0.93},
+	{name = "6 Iron", short = "6i", carry = 311, kind = "iron", stand = 3.6, size = 0.92},
+	{name = "7 Iron", short = "7i", carry = 293, kind = "iron", stand = 3.58, size = 0.9},
+	{name = "8 Iron", short = "8i", carry = 275, kind = "iron", stand = 3.56, size = 0.88},
+	{name = "9 Iron", short = "9i", carry = 256, kind = "iron", stand = 3.54, size = 0.85},
+	{name = "Pitching Wedge", short = "PW", carry = 229, kind = "wedge", stand = 3.52, size = 0.8},
+	{name = "Gap Wedge", short = "GW", carry = 201, kind = "wedge", stand = 3.5, size = 0.75},
+	{name = "Sand Wedge", short = "SW", carry = 165, kind = "wedge", stand = 3.48, size = 0.7},
+	{name = "Lob Wedge", short = "LW", carry = 128, kind = "wedge", stand = 3.46, size = 0.65},
+	{name = "Putter", short = "P", roll = 90, kind = "putter", stand = 3.3, size = 1},
 }
 local STUDS_PER_YARD = 1.83
 local REACH = 14
 local CHARGE_TIME = 1.1 -- seconds from empty to full power
 local TURN_SPEED = 50 -- degrees a second when aiming with A/D or the arrow keys
-local KEYS = {[Enum.KeyCode.One] = 1, [Enum.KeyCode.Two] = 2, [Enum.KeyCode.Three] = 3, [Enum.KeyCode.Four] = 4}
 local LEFT_KEYS = {Enum.KeyCode.A, Enum.KeyCode.Left}
 local RIGHT_KEYS = {Enum.KeyCode.D, Enum.KeyCode.Right}
 local UP_KEYS = {Enum.KeyCode.W, Enum.KeyCode.Up}
@@ -574,7 +607,13 @@ holeButton(">", 1, "next")
 
 local bottom = make("Frame", {AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -12), Size = UDim2.new(0, 420, 0, 92), BackgroundColor3 = dark, BackgroundTransparency = 0.2}, gui)
 make("UICorner", {}, bottom)
-local clubLabel = make("TextLabel", {Position = UDim2.new(0, 10, 0, 6), Size = UDim2.new(1, -20, 0, 24), BackgroundTransparency = 1, TextColor3 = white, Font = Enum.Font.GothamBold, TextScaled = true}, bottom)
+local clubLabel = make("TextLabel", {Position = UDim2.new(0, 40, 0, 6), Size = UDim2.new(1, -80, 0, 24), BackgroundTransparency = 1, TextColor3 = white, Font = Enum.Font.GothamBold, TextScaled = true}, bottom)
+local clubButtons = {}
+for i, text in {"<", ">"} do
+	local b = make("TextButton", {Text = text, Position = UDim2.new(i - 1, i == 1 and 8 or -34, 0, 4), Size = UDim2.new(0, 26, 0, 26), BackgroundColor3 = Color3.fromRGB(60, 95, 70), TextColor3 = white, Font = Enum.Font.GothamBold, TextScaled = true}, bottom)
+	make("UICorner", {}, b)
+	clubButtons[i] = b
+end
 local bar = make("Frame", {Position = UDim2.new(0, 20, 0, 36), Size = UDim2.new(1, -40, 0, 18), BackgroundColor3 = Color3.fromRGB(40, 40, 40)}, bottom)
 make("UICorner", {}, bar)
 local fill = make("Frame", {Size = UDim2.fromScale(0, 1), BackgroundColor3 = Color3.fromRGB(240, 200, 60)}, bar)
@@ -663,13 +702,19 @@ end
 
 -- Animations, done in code. Angles are degrees {x, y, z} added to each joint.
 -- x tips forward, y turns, z moves sideways. Change these to change the look.
-local SWINGS = { -- seconds for each part, and how big the swing is (1 = full)
-	Driver = {back = 0.75, down = 0.25, follow = 0.45, size = 1},
-	Iron = {back = 0.65, down = 0.25, follow = 0.4, size = 0.9},
-	Wedge = {back = 0.55, down = 0.25, follow = 0.35, size = 0.65},
-	Putter = {back = 0.45, down = 0.35, follow = 0.35, size = 1, putt = true},
+local SWING_TIMES = { -- seconds for the backswing, downswing and follow-through
+	wood = {back = 0.75, down = 0.25, follow = 0.45},
+	hybrid = {back = 0.7, down = 0.25, follow = 0.42},
+	iron = {back = 0.65, down = 0.25, follow = 0.4},
+	wedge = {back = 0.55, down = 0.25, follow = 0.35},
+	putter = {back = 0.45, down = 0.35, follow = 0.35},
 }
-local STAND = {Driver = 3.8, Iron = 3.6, Wedge = 3.5, Putter = 3.3} -- studs from the ball to you
+local SWINGS, STAND = {}, {}
+for _, c in CLUBS do
+	local times = SWING_TIMES[c.kind]
+	SWINGS[c.name] = {back = times.back, down = times.down, follow = times.follow, size = c.size, putt = c.kind == "putter"}
+	STAND[c.name] = c.stand
+end
 local HOLD = 0.5 -- seconds to hold the finish
 local DRAW_TIME, STOW_TIME, BAG_MOMENT = 0.7, 0.6, 0.3 -- reaching into the bag; the club appears or goes at BAG_MOMENT
 local ADDRESS = {Waist = {-20, 0, 0}, Neck = {-10, 0, 0}, RightShoulder = {35, 0, -25}, LeftShoulder = {35, 0, 25}, RightElbow = {0, 0, 0}, LeftElbow = {0, 0, 0}}
@@ -838,14 +883,18 @@ local function autoClub()
 	local d = distanceToPin()
 	local under = workspace:Raycast(ball.Position, V(0, -3, 0), terrainOnly)
 	if d < 45 or (under and under.Material == Enum.Material.Snow and d < 120) then
-		setClub(4)
-	elseif d < 170 then
-		setClub(3)
-	elseif d < 340 then
-		setClub(2)
-	else
-		setClub(1)
+		setClub(#CLUBS)
+		return
 	end
+	-- The shortest club that still gets there; driver if nothing does
+	local pick = 1
+	for i = #CLUBS - 1, 1, -1 do
+		if CLUBS[i].carry >= d * 0.95 then
+			pick = i
+			break
+		end
+	end
+	setClub(pick)
 end
 ball:GetAttributeChangedSignal("Resting"):Connect(function()
 	if ball:GetAttribute("Resting") then task.wait(0.1) autoClub() end
@@ -932,8 +981,10 @@ UIS.InputBegan:Connect(function(input, processed)
 		end
 	elseif key == Enum.KeyCode.C then
 		toggleBallCam()
-	elseif KEYS[key] then
-		setClub(KEYS[key])
+	elseif key == Enum.KeyCode.Z then
+		setClub(club == 1 and #CLUBS or club - 1)
+	elseif key == Enum.KeyCode.X then
+		setClub(club == #CLUBS and 1 or club + 1)
 	else
 		local action = ({[Enum.KeyCode.T] = "goto", [Enum.KeyCode.R] = "drop", [Enum.KeyCode.LeftBracket] = "prev", [Enum.KeyCode.RightBracket] = "next"})[key]
 		if action then
@@ -979,6 +1030,8 @@ UIS.InputEnded:Connect(function(input)
 	})
 	power = 0
 end)
+clubButtons[1].Activated:Connect(function() setClub(club == 1 and #CLUBS or club - 1) end)
+clubButtons[2].Activated:Connect(function() setClub(club == #CLUBS and 1 or club + 1) end)
 player.CharacterAdded:Connect(function()
 	swinging, drawing, charging, aimLocked, savedSpeed, followBall, addressCam = false, false, false, false, nil, false, false
 	workspace.CurrentCamera.CameraType = Enum.CameraType.Custom
@@ -1091,7 +1144,7 @@ RunService.RenderStepped:Connect(function(dt)
 	local score = player:GetAttribute("GolfScore") or 0
 	line1.Text = string.format("HOLE %d   PAR %d   %d YDS", player:GetAttribute("GolfHole") or 1, player:GetAttribute("GolfPar") or 4, player:GetAttribute("GolfYards") or 0)
 	line2.Text = string.format("Stroke %d   |   Score %s   |   %d yds to pin", player:GetAttribute("GolfStrokes") or 0, score == 0 and "E" or score > 0 and "+" .. score or tostring(score), yards(distanceToPin()))
-	clubLabel.Text = string.format("%d  %s  (up to %d yds)", club, c.name, yards(reach))
+	clubLabel.Text = string.format("%s  (%s, up to %d yds)", c.name, c.short, yards(reach))
 	if ball:GetAttribute("Done") then
 		hint.Text = "Next hole coming up..."
 	elseif not ball:GetAttribute("Resting") then
@@ -1103,7 +1156,7 @@ RunService.RenderStepped:Connect(function(dt)
 	elseif aimLocked then
 		hint.Text = "A / D to aim. W / S (or scroll) to look higher or lower.\nHold click to charge, let go to swing. E to step away."
 	elseif ready then
-		hint.Text = "Press E or click to address the ball.\n1-4 clubs   T go to ball   R replay (+1)   C ball cam   [ ] hole"
+		hint.Text = "Press E or click to address the ball.\nZ / X club   T go to ball   R replay (+1)   C ball cam   [ ] hole"
 	else
 		hint.Text = "Press T to go to your ball (the glowing one)"
 	end
