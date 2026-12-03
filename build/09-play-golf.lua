@@ -166,8 +166,8 @@ local function shiftWind(player, s)
 	setWind(player, s, CFrame.Angles(0, math.rad(rng:NextNumber(-15, 15)), 0) * dir, s.wind.Magnitude + rng:NextNumber(-2, 2))
 end
 
-local function tell(player, text)
-	actionEvent:FireClient(player, "message", text)
+local function tell(player, text, seconds)
+	actionEvent:FireClient(player, "message", text, seconds)
 end
 local function updateInfo(player, s)
 	local h = HOLES[s.hole]
@@ -291,7 +291,7 @@ swingEvent.OnServerEvent:Connect(function(player, dir, power, clubName)
 		local miss = MAX_MISS_ANGLE * over ^ 1.5 * (club.roll and 0.5 or 1)
 		flat = CFrame.Angles(0, -side * math.rad(miss), 0) * flat
 		if not club.roll then s.curve = flat:Cross(Vector3.yAxis) * side * MAX_CURVE * over end
-		tell(player, side > 0 and "Swung too hard!\nIt's going right..." or "Swung too hard!\nIt's going left...")
+		tell(player, "Swung too hard!", 1)
 	end
 	if club.roll then
 		local under = workspace:Raycast(s.ball.Position, V(0, -2, 0), ballRay)
@@ -962,13 +962,13 @@ local function held(keys)
 end
 
 local messageId = 0
-actionEvent.OnClientEvent:Connect(function(kind, value)
+actionEvent.OnClientEvent:Connect(function(kind, value, seconds)
 	if kind == "message" then
 		messageId += 1
 		local id = messageId
 		message.Text = value
 		message.Visible = true
-		task.delay(3.5, function()
+		task.delay(type(seconds) == "number" and seconds or 3.5, function()
 			if messageId == id then message.Visible = false end
 		end)
 	elseif kind == "face" then
