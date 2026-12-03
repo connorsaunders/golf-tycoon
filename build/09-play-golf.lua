@@ -1,4 +1,4 @@
--- Play the course: your own ball, four clubs, a power meter and a scorecard for all nine holes.
+-- Play the course: your own ball, a golf bag, four clubs, swing animations, ball cam and a scorecard for all nine holes.
 -- Paste into the Studio Command Bar while the game is stopped. Run after 03-course-hills.lua. Safe to rerun.
 -- Also turns off the tycoon (golfers and money) and the old swing prototype. They are switched off, not deleted.
 local RS = game:GetService("ReplicatedStorage")
@@ -346,49 +346,83 @@ local CLUB_LOOK = {
 }
 local CLUB_TILT = math.rad(35) -- shaft points this much further forward than the arm
 local HEAD_TURN = math.rad(-50) -- lays the head flat on the ground at address
+local function weldPiece(model, anchor, base, name, size, offset, color, material, shape)
+	local p = Instance.new("Part")
+	p.Name = name
+	p.Shape = shape or Enum.PartType.Block
+	p.Size = size
+	p.Color = color
+	p.Material = material
+	p.CanCollide, p.CanQuery, p.CanTouch, p.Massless = false, false, false, true
+	p.CFrame = anchor.CFrame * base * offset
+	local weld = Instance.new("Weld")
+	weld.Part0, weld.Part1, weld.C0 = anchor, p, base * offset
+	weld.Parent = p
+	p.Parent = model
+	return p
+end
+
+-- The club only appears in your hand while you're over the ball
 local function holdClub(player)
 	local char = player.Character
 	local hand = char and (char:FindFirstChild("RightHand") or char:FindFirstChild("Right Arm"))
 	if not hand then return end
 	local old = char:FindFirstChild("GolfClub")
 	if old then old:Destroy() end
+	if not player:GetAttribute("Holding") then return end
 	local look = CLUB_LOOK[player:GetAttribute("GolfClub") or "Driver"] or CLUB_LOOK.Driver
 	local base = (hand.Name == "RightHand" and CFrame.new() or CFrame.new(0, -1, 0)) * CFrame.Angles(CLUB_TILT, 0, 0)
 	local model = Instance.new("Model")
 	model.Name = "GolfClub"
-	local function piece(name, size, offset, color, material)
-		local p = Instance.new("Part")
-		p.Name = name
-		p.Size = size
-		p.Color = color
-		p.Material = material
-		p.CanCollide, p.CanQuery, p.CanTouch, p.Massless = false, false, false, true
-		p.CFrame = hand.CFrame * base * offset
-		local weld = Instance.new("Weld")
-		weld.Part0, weld.Part1, weld.C0 = hand, p, base * offset
-		weld.Parent = p
-		p.Parent = model
-	end
 	local len, head = look.length, look.head
-	piece("Grip", V(0.18, 0.8, 0.18), CFrame.new(0, -0.2, 0), Color3.fromRGB(30, 30, 30), Enum.Material.Fabric)
-	piece("Shaft", V(0.08, len, 0.08), CFrame.new(0, -len / 2, 0), Color3.fromRGB(205, 205, 210), Enum.Material.Metal)
-	piece("Head", head, CFrame.new(0, -len, 0) * CFrame.Angles(HEAD_TURN, 0, 0) * CFrame.new(0, head.Y / 2 - 0.05, -head.Z / 2 + 0.05), look.color, Enum.Material.Metal)
+	weldPiece(model, hand, base, "Grip", V(0.18, 0.8, 0.18), CFrame.new(0, -0.2, 0), Color3.fromRGB(30, 30, 30), Enum.Material.Fabric)
+	weldPiece(model, hand, base, "Shaft", V(0.08, len, 0.08), CFrame.new(0, -len / 2, 0), Color3.fromRGB(205, 205, 210), Enum.Material.Metal)
+	weldPiece(model, hand, base, "Head", head, CFrame.new(0, -len, 0) * CFrame.Angles(HEAD_TURN, 0, 0) * CFrame.new(0, head.Y / 2 - 0.05, -head.Z / 2 + 0.05), look.color, Enum.Material.Metal)
 	model.Parent = char
 end
 
-clubEvent.OnServerEvent:Connect(function(player, name)
-	if type(name) ~= "string" or not CLUB_LOOK[name] or player:GetAttribute("GolfClub") == name then return end
-	player:SetAttribute("GolfClub", name)
+-- Golf bag on your back, club heads poking out over the right shoulder
+local BAG_COLOR = Color3.fromRGB(125, 30, 38)
+local function wearBag(char)
+	local torso = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
+	if not torso then return end
+	local old = char:FindFirstChild("GolfBag")
+	if old then old:Destroy() end
+	local bag = Instance.new("Model")
+	bag.Name = "GolfBag"
+	local base = CFrame.new(0, -0.2, 1.05) * CFrame.Angles(0, 0, math.rad(-25))
+	local upright = CFrame.Angles(0, 0, math.rad(90)) -- cylinders lie along X; stand them up
+	local trim = Color3.fromRGB(230, 225, 215)
+	weldPiece(bag, torso, base, "Body", V(3, 1.1, 1.1), upright, BAG_COLOR, Enum.Material.Fabric, Enum.PartType.Cylinder)
+	weldPiece(bag, torso, base, "Rim", V(0.3, 1.25, 1.25), CFrame.new(0, 1.5, 0) * upright, trim, Enum.Material.SmoothPlastic, Enum.PartType.Cylinder)
+	weldPiece(bag, torso, base, "Base", V(0.3, 1.2, 1.2), CFrame.new(0, -1.5, 0) * upright, trim, Enum.Material.SmoothPlastic, Enum.PartType.Cylinder)
+	weldPiece(bag, torso, base, "Pocket", V(0.5, 1.3, 0.25), CFrame.new(0, -0.2, 0.6), Color3.fromRGB(95, 22, 30), Enum.Material.Fabric)
+	local i = 0
+	for _, name in {"Driver", "Iron", "Wedge", "Putter"} do
+		local look = CLUB_LOOK[name]
+		local x, z = -0.3 + i * 0.2, i % 2 == 0 and -0.15 or 0.15
+		weldPiece(bag, torso, base, name .. "Shaft", V(0.08, 1, 0.08), CFrame.new(x, 2, z), Color3.fromRGB(205, 205, 210), Enum.Material.Metal)
+		weldPiece(bag, torso, base, name .. "Top", look.head * 0.8, CFrame.new(x, 2.55, z) * CFrame.Angles(math.rad(90), 0, 0), look.color, Enum.Material.Metal)
+		i += 1
+	end
+	bag.Parent = char
+end
+
+clubEvent.OnServerEvent:Connect(function(player, name, holding)
+	if type(name) == "string" and CLUB_LOOK[name] then player:SetAttribute("GolfClub", name) end
+	if type(holding) == "boolean" then player:SetAttribute("Holding", holding) end
 	holdClub(player)
 end)
 
--- Tell everyone to play a swing so they all see it
+-- Tell everyone to play an animation so they all see it
+local ANIM_KINDS = {Swing = true, Draw = true, Stow = true}
 local lastAnim = {}
-animEvent.OnServerEvent:Connect(function(player, name, power)
-	if type(name) ~= "string" or not CLUB_LOOK[name] or type(power) ~= "number" or power ~= power then return end
-	if os.clock() - (lastAnim[player] or 0) < 1 then return end
+animEvent.OnServerEvent:Connect(function(player, kind, name, strength)
+	if not ANIM_KINDS[kind] or type(name) ~= "string" or not CLUB_LOOK[name] then return end
+	if type(strength) ~= "number" or strength ~= strength then return end
+	if os.clock() - (lastAnim[player] or 0) < 0.15 then return end
 	lastAnim[player] = os.clock()
-	animEvent:FireAllClients(player, name, math.clamp(power, 0, 1))
+	animEvent:FireAllClients(player, kind, name, math.clamp(strength, 0, 1))
 end)
 
 -- Players
@@ -433,7 +467,11 @@ local function playerAdded(player)
 	local function spawned(char)
 		tagCharacter(char)
 		task.spawn(function()
-			if char:WaitForChild("RightHand", 5) or char:FindFirstChild("Right Arm") then holdClub(player) end
+			if char:WaitForChild("UpperTorso", 5) or char:FindFirstChild("Torso") then
+				player:SetAttribute("Holding", false)
+				wearBag(char)
+				holdClub(player)
+			end
 		end)
 	end
 	player.CharacterAdded:Connect(spawned)
@@ -475,13 +513,15 @@ local CLUBS = { -- must match the server
 local STUDS_PER_YARD = 1.83
 local REACH = 14
 local CHARGE_TIME = 1.1 -- seconds from empty to full power
-local KEYS = {[Enum.KeyCode.One] = 1, [Enum.KeyCode.Two] = 2, [Enum.KeyCode.Three] = 3, [Enum.KeyCode.Four] = 4}
-
-local club, charging, chargeStart, power, aimDir = 1, false, 0, 0, V(0, 0, -1)
-local swinging, savedSpeed, aimLocked = false, nil, false
 local TURN_SPEED = 50 -- degrees a second when aiming with A/D or the arrow keys
+local KEYS = {[Enum.KeyCode.One] = 1, [Enum.KeyCode.Two] = 2, [Enum.KeyCode.Three] = 3, [Enum.KeyCode.Four] = 4}
 local LEFT_KEYS = {Enum.KeyCode.A, Enum.KeyCode.Left}
 local RIGHT_KEYS = {Enum.KeyCode.D, Enum.KeyCode.Right}
+
+local club, charging, chargeStart, power, aimDir = 1, false, 0, 0, V(0, 0, -1)
+local swinging, drawing, aimLocked, savedSpeed = false, false, false, nil
+local ballCam = true -- follow the ball after you hit it (C or the button switches it)
+local followBall, followStart, followRestAt, camPos, lastBallPos, lastBallDir = false, 0, nil, nil, nil, nil
 local terrainOnly = RaycastParams.new()
 terrainOnly.FilterType = Enum.RaycastFilterType.Include
 terrainOnly.FilterDescendantsInstances = {workspace.Terrain}
@@ -495,12 +535,13 @@ local function make(class, props, parent)
 end
 local gui = make("ScreenGui", {Name = "GolfHUD", ResetOnSpawn = false, IgnoreGuiInset = false})
 local dark = Color3.fromRGB(20, 45, 30)
+local white = Color3.new(1, 1, 1)
 local card = make("Frame", {AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 8), Size = UDim2.new(0, 400, 0, 60), BackgroundColor3 = dark, BackgroundTransparency = 0.2}, gui)
 make("UICorner", {}, card)
-local line1 = make("TextLabel", {Position = UDim2.new(0, 40, 0, 4), Size = UDim2.new(1, -80, 0, 28), BackgroundTransparency = 1, TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold, TextScaled = true}, card)
+local line1 = make("TextLabel", {Position = UDim2.new(0, 40, 0, 4), Size = UDim2.new(1, -80, 0, 28), BackgroundTransparency = 1, TextColor3 = white, Font = Enum.Font.GothamBold, TextScaled = true}, card)
 local line2 = make("TextLabel", {Position = UDim2.new(0, 40, 0, 32), Size = UDim2.new(1, -80, 0, 22), BackgroundTransparency = 1, TextColor3 = Color3.fromRGB(215, 230, 205), Font = Enum.Font.Gotham, TextScaled = true}, card)
 local function holeButton(text, x, action)
-	local b = make("TextButton", {Text = text, Position = UDim2.new(x, x == 0 and 6 or -36, 0, 15), Size = UDim2.new(0, 30, 0, 30), BackgroundColor3 = Color3.fromRGB(60, 95, 70), TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold, TextScaled = true}, card)
+	local b = make("TextButton", {Text = text, Position = UDim2.new(x, x == 0 and 6 or -36, 0, 15), Size = UDim2.new(0, 30, 0, 30), BackgroundColor3 = Color3.fromRGB(60, 95, 70), TextColor3 = white, Font = Enum.Font.GothamBold, TextScaled = true}, card)
 	make("UICorner", {}, b)
 	b.Activated:Connect(function() actionEvent:FireServer(action) end)
 end
@@ -509,13 +550,22 @@ holeButton(">", 1, "next")
 
 local bottom = make("Frame", {AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -12), Size = UDim2.new(0, 420, 0, 92), BackgroundColor3 = dark, BackgroundTransparency = 0.2}, gui)
 make("UICorner", {}, bottom)
-local clubLabel = make("TextLabel", {Position = UDim2.new(0, 10, 0, 6), Size = UDim2.new(1, -20, 0, 24), BackgroundTransparency = 1, TextColor3 = Color3.new(1, 1, 1), Font = Enum.Font.GothamBold, TextScaled = true}, bottom)
+local clubLabel = make("TextLabel", {Position = UDim2.new(0, 10, 0, 6), Size = UDim2.new(1, -20, 0, 24), BackgroundTransparency = 1, TextColor3 = white, Font = Enum.Font.GothamBold, TextScaled = true}, bottom)
 local bar = make("Frame", {Position = UDim2.new(0, 20, 0, 36), Size = UDim2.new(1, -40, 0, 18), BackgroundColor3 = Color3.fromRGB(40, 40, 40)}, bottom)
 make("UICorner", {}, bar)
 local fill = make("Frame", {Size = UDim2.fromScale(0, 1), BackgroundColor3 = Color3.fromRGB(240, 200, 60)}, bar)
 make("UICorner", {}, fill)
 local hint = make("TextLabel", {Position = UDim2.new(0, 10, 0, 60), Size = UDim2.new(1, -20, 0, 26), BackgroundTransparency = 1, TextColor3 = Color3.fromRGB(200, 215, 195), Font = Enum.Font.Gotham, TextScaled = true, TextWrapped = true}, bottom)
-local message = make("TextLabel", {AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.35), Size = UDim2.new(0, 520, 0, 110), BackgroundTransparency = 1, TextColor3 = Color3.new(1, 1, 1), TextStrokeTransparency = 0.3, Font = Enum.Font.GothamBlack, TextScaled = true, Visible = false}, gui)
+local message = make("TextLabel", {AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.35), Size = UDim2.new(0, 520, 0, 110), BackgroundTransparency = 1, TextColor3 = white, TextStrokeTransparency = 0.3, Font = Enum.Font.GothamBlack, TextScaled = true, Visible = false}, gui)
+local camButton = make("TextButton", {AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -12, 1, -12), Size = UDim2.new(0, 170, 0, 40), BackgroundColor3 = dark, BackgroundTransparency = 0.2, TextColor3 = white, Font = Enum.Font.GothamBold, TextScaled = true}, gui)
+make("UICorner", {}, camButton)
+local function toggleBallCam()
+	ballCam = not ballCam
+	camButton.Text = ballCam and "  Ball cam: ON (C)  " or "  Ball cam: OFF (C)  "
+end
+ballCam = not ballCam
+toggleBallCam()
+camButton.Activated:Connect(toggleBallCam)
 gui.Parent = player:WaitForChild("PlayerGui")
 
 -- Aim line and landing ring (only you see them)
@@ -524,7 +574,7 @@ local function marker(size, shape)
 end
 local aimLine = marker(V(0.25, 0.1, 10), Enum.PartType.Block)
 local ring = marker(V(0.15, 6, 6), Enum.PartType.Cylinder)
-local highlight = make("Highlight", {FillColor = Color3.fromRGB(255, 230, 90), FillTransparency = 0.6, OutlineColor = Color3.new(1, 1, 1), DepthMode = Enum.HighlightDepthMode.AlwaysOnTop}, ball)
+make("Highlight", {FillColor = Color3.fromRGB(255, 230, 90), FillTransparency = 0.6, OutlineColor = white, DepthMode = Enum.HighlightDepthMode.AlwaysOnTop}, ball)
 
 local function distanceToPin()
 	local cup = ball:GetAttribute("Cup")
@@ -539,7 +589,7 @@ local function canSwing()
 	return not swinging and ball:GetAttribute("Resting") and root and (root.Position - ball.Position).Magnitude <= REACH
 end
 
--- Swing animations (R15 avatars). Angles are degrees {x, y, z} added to each joint.
+-- Animations, done in code. Angles are degrees {x, y, z} added to each joint.
 -- x tips forward, y turns, z moves sideways. Change these to change the look.
 local SWINGS = { -- seconds for each part, and how big the swing is (1 = full)
 	Driver = {back = 0.75, down = 0.25, follow = 0.45, size = 1},
@@ -548,12 +598,13 @@ local SWINGS = { -- seconds for each part, and how big the swing is (1 = full)
 	Putter = {back = 0.45, down = 0.35, follow = 0.35, size = 1, putt = true},
 }
 local STAND = {Driver = 3.8, Iron = 3.6, Wedge = 3.5, Putter = 3.3} -- studs from the ball to you
-local BLEND = 0.15 -- seconds to get into the stance
 local HOLD = 0.5 -- seconds to hold the finish
+local DRAW_TIME, STOW_TIME, BAG_MOMENT = 0.7, 0.6, 0.3 -- reaching into the bag; the club appears or goes at BAG_MOMENT
 local ADDRESS = {Waist = {-20, 0, 0}, Neck = {-10, 0, 0}, RightShoulder = {35, 0, -25}, LeftShoulder = {35, 0, 25}, RightElbow = {0, 0, 0}, LeftElbow = {0, 0, 0}}
 local TOP = {Waist = {-15, -75, 0}, Neck = {-10, 55, 0}, RightShoulder = {105, 0, -10}, LeftShoulder = {100, 0, 35}, RightElbow = {70, 0, 0}, LeftElbow = {5, 0, 0}}
 local FINISH = {Waist = {-5, 85, 0}, Neck = {0, -20, 0}, RightShoulder = {110, 0, -35}, LeftShoulder = {105, 0, 10}, RightElbow = {5, 0, 0}, LeftElbow = {70, 0, 0}}
 local PUTT = {Waist = {-30, 0, 0}, Neck = {-15, 0, 0}, RightShoulder = {25, 0, -22}, LeftShoulder = {25, 0, 22}, RightElbow = {10, 0, 0}, LeftElbow = {10, 0, 0}}
+local BAG_REACH = {Waist = {0, -15, 0}, Neck = {0, -35, 0}, RightShoulder = {150, 0, 25}, LeftShoulder = {10, 0, 0}, RightElbow = {100, 0, 0}, LeftElbow = {0, 0, 0}}
 -- Where each joint lives: R15 first, then R6 (R6 has no elbows)
 local JOINTS = {
 	Waist = {{"UpperTorso", "Waist"}, {"HumanoidRootPart", "RootJoint"}},
@@ -572,6 +623,9 @@ local function blendPose(a, b, t)
 	end
 	return out
 end
+local function addressPose(name)
+	return SWINGS[name].putt and PUTT or ADDRESS
+end
 -- p: -1 top of backswing, 0 over the ball, 1 finish
 local function swingPose(name, p, strength)
 	if SWINGS[name].putt then
@@ -585,15 +639,13 @@ local function swingPose(name, p, strength)
 end
 local function impactTime(name)
 	local sw = SWINGS[name]
-	return BLEND + sw.back + sw.down
+	return sw.back + sw.down
 end
--- Where the swing is at time t: returns p, weight (0 = normal pose, 1 = swing pose), finished
-local function timeline(name, strength, t, alreadyInStance)
+-- Where the swing is at time t: returns p, weight (0 = normal pose, 1 = full pose), finished
+local function swingTimeline(name, strength, t)
 	local sw = SWINGS[name]
 	local top = sw.putt and 1 or sw.size * (0.55 + 0.45 * strength)
 	local finish = sw.putt and 1 or math.max(top, 0.75)
-	if t < BLEND then return 0, alreadyInStance and 1 or t / BLEND end
-	t -= BLEND
 	if t < sw.back then return -top * math.sin(t / sw.back * math.pi / 2), 1 end
 	t -= sw.back
 	if t < sw.down then local k = t / sw.down return -top * (1 - k * k), 1 end
@@ -603,6 +655,25 @@ local function timeline(name, strength, t, alreadyInStance)
 	if t < 0 then return finish, 1 end
 	if t < 0.3 then return finish, 1 - t / 0.3 end
 	return finish, 0, true
+end
+-- Every animation: Swing, Draw (club out of the bag), Stow (club back in), Hold (standing over the ball)
+local function clipPose(a, t)
+	if a.kind == "Swing" then
+		local p, weight, finished = swingTimeline(a.name, a.strength, t)
+		return swingPose(a.name, p, a.strength), weight, finished
+	elseif a.kind == "Draw" then
+		if t < BAG_MOMENT then return BAG_REACH, t / BAG_MOMENT end
+		if t < DRAW_TIME then return blendPose(BAG_REACH, addressPose(a.name), (t - BAG_MOMENT) / (DRAW_TIME - BAG_MOMENT)), 1 end
+		return addressPose(a.name), 1, true
+	elseif a.kind == "Stow" then
+		if t < BAG_MOMENT then
+			if a.strength > 0.5 then return blendPose(addressPose(a.name), BAG_REACH, t / BAG_MOMENT), 1 end
+			return BAG_REACH, t / BAG_MOMENT
+		end
+		if t < STOW_TIME then return BAG_REACH, 1 - (t - BAG_MOMENT) / (STOW_TIME - BAG_MOMENT) end
+		return BAG_REACH, 0, true
+	end
+	return addressPose(a.name), 1
 end
 
 local function findJoint(char, joint)
@@ -643,12 +714,20 @@ RunService.PreSimulation:Connect(function()
 	end
 end)
 
-local playing = {} -- character -> swing being shown
-animEvent.OnClientEvent:Connect(function(who, name, strength)
+local playing = {} -- character -> animation being shown
+animEvent.OnClientEvent:Connect(function(who, kind, name, strength)
 	if who == player or not SWINGS[name] then return end
 	local char = who.Character
-	if char then playing[char] = {name = name, strength = strength, start = os.clock()} end
+	if char then playing[char] = {kind = kind, name = name, strength = strength, start = os.clock()} end
 end)
+local function play(kind, strength, extra)
+	local char = player.Character
+	if not char then return end
+	local a = extra or {}
+	a.kind, a.name, a.strength, a.start = kind, CLUBS[club].name, strength, os.clock()
+	playing[char] = a
+	animEvent:FireServer(kind, a.name, strength)
+end
 
 -- Stand side-on to the ball with the target on your left
 local function takeStance()
@@ -702,6 +781,43 @@ end)
 ball:GetAttributeChangedSignal("Cup"):Connect(autoClub)
 autoClub()
 
+-- Address the ball: reach into the bag, step up beside the ball aimed at the pin, and stay there
+local function startAddress()
+	local cup = ball:GetAttribute("Cup")
+	local toPin = cup and V(cup.X - ball.Position.X, 0, cup.Z - ball.Position.Z)
+	if toPin and toPin.Magnitude > 0.1 then aimDir = toPin.Unit end
+	aimLocked, drawing = true, true
+	lockMovement(true)
+	workspace.CurrentCamera.CameraType = Enum.CameraType.Scriptable
+	play("Draw", 0, {
+		eventAt = BAG_MOMENT,
+		event = function() clubEvent:FireServer(CLUBS[club].name, true) end,
+		onDone = function() drawing = false end,
+	})
+end
+-- Step away: put the club back in the bag
+local function endAim(fromAddress)
+	aimLocked, drawing, charging = false, false, false
+	lockMovement(false)
+	if not followBall then workspace.CurrentCamera.CameraType = Enum.CameraType.Custom end
+	play("Stow", fromAddress and 1 or 0, {
+		eventAt = BAG_MOMENT,
+		event = function() clubEvent:FireServer(CLUBS[club].name, false) end,
+	})
+end
+local function startFollow(dir)
+	local cam = workspace.CurrentCamera
+	followBall, followStart, followRestAt = true, os.clock(), nil
+	camPos, lastBallPos, lastBallDir = cam.CFrame.Position, ball.Position, dir
+	cam.CameraType = Enum.CameraType.Scriptable
+end
+local function held(keys)
+	for _, k in keys do
+		if UIS:IsKeyDown(k) then return true end
+	end
+	return false
+end
+
 local messageId = 0
 actionEvent.OnClientEvent:Connect(function(kind, value)
 	if kind == "message" then
@@ -715,94 +831,70 @@ actionEvent.OnClientEvent:Connect(function(kind, value)
 	elseif kind == "face" then
 		task.wait(0.3)
 		local cam = workspace.CurrentCamera
+		if cam.CameraType ~= Enum.CameraType.Custom then return end
 		local p = ball.Position
 		cam.CFrame = CFrame.lookAt(p - value * 18 + V(0, 8, 0), p + value * 40)
 	end
 end)
-
-local function endAim()
-	aimLocked = false
-	lockMovement(false)
-	local char = player.Character
-	if char and not playing[char] then applyPose(char, ADDRESS, 0) end
-	workspace.CurrentCamera.CameraType = Enum.CameraType.Custom
-end
--- Address the ball: step up beside it, aimed at the pin, and stay there
-local function startAddress()
-	local cup = ball:GetAttribute("Cup")
-	local toPin = cup and V(cup.X - ball.Position.X, 0, cup.Z - ball.Position.Z)
-	if toPin and toPin.Magnitude > 0.1 then aimDir = toPin.Unit end
-	aimLocked = true
-	lockMovement(true)
-	workspace.CurrentCamera.CameraType = Enum.CameraType.Scriptable
-end
-local function held(keys)
-	for _, k in keys do
-		if UIS:IsKeyDown(k) then return true end
-	end
-	return false
-end
 
 local function isSwingInput(input)
 	return input.UserInputType == Enum.UserInputType.MouseButton1 or input.KeyCode == Enum.KeyCode.F
 end
 UIS.InputBegan:Connect(function(input, processed)
 	if processed then return end
+	local key = input.KeyCode
 	if isSwingInput(input) then
 		if aimLocked then
-			if canSwing() then
+			if not drawing and canSwing() then
 				charging = true
 				chargeStart = os.clock()
 			end
 		elseif canSwing() then
 			startAddress()
 		end
-	elseif input.KeyCode == Enum.KeyCode.E then
+	elseif key == Enum.KeyCode.E then
 		if aimLocked then
-			if not charging and not swinging then endAim() end
+			if not charging and not swinging and not drawing then endAim(true) end
 		elseif canSwing() then
 			startAddress()
 		end
-	elseif KEYS[input.KeyCode] then
-		setClub(KEYS[input.KeyCode])
-	elseif input.KeyCode == Enum.KeyCode.T then
-		if aimLocked and not swinging then endAim() end
-		actionEvent:FireServer("goto")
-	elseif input.KeyCode == Enum.KeyCode.R then
-		if aimLocked and not swinging then endAim() end
-		actionEvent:FireServer("drop")
-	elseif input.KeyCode == Enum.KeyCode.LeftBracket then
-		if aimLocked and not swinging then endAim() end
-		actionEvent:FireServer("prev")
-	elseif input.KeyCode == Enum.KeyCode.RightBracket then
-		if aimLocked and not swinging then endAim() end
-		actionEvent:FireServer("next")
+	elseif key == Enum.KeyCode.C then
+		toggleBallCam()
+	elseif KEYS[key] then
+		setClub(KEYS[key])
+	else
+		local action = ({[Enum.KeyCode.T] = "goto", [Enum.KeyCode.R] = "drop", [Enum.KeyCode.LeftBracket] = "prev", [Enum.KeyCode.RightBracket] = "next"})[key]
+		if action then
+			if aimLocked and not swinging then endAim(true) end
+			actionEvent:FireServer(action)
+		end
 	end
 end)
 UIS.InputEnded:Connect(function(input)
 	if not (charging and isSwingInput(input)) then return end
 	charging = false
-	local char = player.Character
-	if not (char and canSwing()) then
-		endAim()
+	if not (player.Character and canSwing()) then
+		endAim(true)
 		return
 	end
 	local name, strength, dir = CLUBS[club].name, power, aimDir
 	swinging = true
 	takeStance()
-	animEvent:FireServer(name, strength)
-	playing[char] = {
-		name = name, strength = strength, start = os.clock(),
-		onImpact = function() swingEvent:FireServer(dir, strength, name) end,
+	play("Swing", strength, {
+		eventAt = impactTime(name),
+		event = function()
+			swingEvent:FireServer(dir, strength, name)
+			if ballCam then startFollow(dir) end
+		end,
 		onDone = function()
 			swinging = false
-			endAim()
+			endAim(false)
 		end,
-	}
+	})
 	power = 0
 end)
 player.CharacterAdded:Connect(function()
-	swinging, charging, savedSpeed, aimLocked = false, false, nil, false
+	swinging, drawing, charging, aimLocked, savedSpeed, followBall = false, false, false, false, nil, false
 	workspace.CurrentCamera.CameraType = Enum.CameraType.Custom
 end)
 
@@ -811,48 +903,73 @@ local function yards(studs)
 end
 RunService.RenderStepped:Connect(function(dt)
 	local cam = workspace.CurrentCamera
-	if aimLocked then
-		local turn = (held(LEFT_KEYS) and 1 or 0) - (held(RIGHT_KEYS) and 1 or 0)
-		aimDir = (CFrame.Angles(0, math.rad(TURN_SPEED * turn * dt), 0) * aimDir).Unit
-		local p = ball.Position
-		cam.CFrame = CFrame.lookAt(p - aimDir * 16 + V(0, 6, 0), p + aimDir * 40)
-		local myChar = player.Character
-		if myChar and not playing[myChar] then
-			takeStance()
-			applyPose(myChar, swingPose(CLUBS[club].name, 0, 0), 1)
-		end
-	else
-		local look = cam.CFrame.LookVector
-		local flat = V(look.X, 0, look.Z)
-		if flat.Magnitude > 0.01 then aimDir = flat.Unit end
-	end
+	local myChar = player.Character
 	if charging then
 		local t = ((os.clock() - chargeStart) / CHARGE_TIME) % 2
 		power = math.max(t <= 1 and t or 2 - t, 0.02)
 	end
 	fill.Size = UDim2.fromScale(charging and power or 0, 1)
 
-	-- Every swing being shown
+	-- Standing over the ball: only aiming left and right
+	if aimLocked and not swinging then
+		local turn = (held(LEFT_KEYS) and 1 or 0) - (held(RIGHT_KEYS) and 1 or 0)
+		aimDir = (CFrame.Angles(0, math.rad(TURN_SPEED * turn * dt), 0) * aimDir).Unit
+		takeStance()
+	end
+	if aimLocked and myChar and not playing[myChar] then
+		applyPose(myChar, addressPose(CLUBS[club].name), 1)
+	end
+
+	-- Camera
+	if followBall then
+		local p = ball.Position
+		local moved = (p - lastBallPos) * V(1, 0, 1)
+		if moved.Magnitude > 0.05 then lastBallDir = moved.Unit end
+		lastBallPos = p
+		camPos = camPos:Lerp(p - lastBallDir * 18 + V(0, 7, 0), 1 - math.exp(-5 * dt))
+		cam.CFrame = CFrame.lookAt(camPos, p)
+		local settled = ball:GetAttribute("Resting") or ball:GetAttribute("Done")
+		if settled and os.clock() - followStart > 0.5 then
+			followRestAt = followRestAt or os.clock()
+		else
+			followRestAt = nil
+		end
+		if (followRestAt and os.clock() - followRestAt > 1.5) or os.clock() - followStart > 30 then
+			followBall = false
+			if not aimLocked then cam.CameraType = Enum.CameraType.Custom end
+		end
+	elseif aimLocked then
+		local p = ball.Position
+		cam.CFrame = CFrame.lookAt(p - aimDir * 16 + V(0, 6, 0), p + aimDir * 40)
+	else
+		local look = cam.CFrame.LookVector
+		local flat = V(look.X, 0, look.Z)
+		if flat.Magnitude > 0.01 then aimDir = flat.Unit end
+	end
+
+	-- Every animation being shown
+	local after = {}
 	for char, a in playing do
 		if not char.Parent then
 			playing[char] = nil
-			if a.onDone then a.onDone() end
+			if a.onDone then table.insert(after, a.onDone) end
 			continue
 		end
 		local t = os.clock() - a.start
-		local p, weight, finished = timeline(a.name, a.strength, t, a.inStance)
-		applyPose(char, swingPose(a.name, p, a.strength), weight)
-		if a.onImpact and t >= impactTime(a.name) then
-			local hit = a.onImpact
-			a.onImpact = nil
-			hit()
+		local pose, weight, finished = clipPose(a, t)
+		applyPose(char, pose, weight)
+		if a.event and t >= a.eventAt then
+			table.insert(after, a.event)
+			a.event = nil
 		end
 		if finished then
-			playing[char] = nil
-			if a.onImpact then a.onImpact() end
-			if a.onDone then a.onDone() end
+			-- Other players keep standing over the ball after drawing a club
+			playing[char] = (a.kind == "Draw" and char ~= myChar) and {kind = "Hold", name = a.name, strength = 0, start = os.clock()} or nil
+			if a.event then table.insert(after, a.event) end
+			if a.onDone then table.insert(after, a.onDone) end
 		end
 	end
+	for _, f in after do f() end
 
 	local c = CLUBS[club]
 	local reach = c.carry or c.roll
@@ -882,10 +999,12 @@ RunService.RenderStepped:Connect(function(dt)
 		hint.Text = "Ball's moving..."
 	elseif charging then
 		hint.Text = "Let go of the click to swing!\nA / D still aims."
+	elseif drawing then
+		hint.Text = "Grabbing a club..."
 	elseif aimLocked then
 		hint.Text = "A / D (or arrow keys) to aim. Hold click to charge, let go to swing.\nE to step away."
 	elseif ready then
-		hint.Text = "Press E or click to address the ball.\n1-4 clubs   T go to ball   R replay shot (+1)   [ ] change hole"
+		hint.Text = "Press E or click to address the ball.\n1-4 clubs   T go to ball   R replay (+1)   C ball cam   [ ] hole"
 	else
 		hint.Text = "Press T to go to your ball (the glowing one)"
 	end

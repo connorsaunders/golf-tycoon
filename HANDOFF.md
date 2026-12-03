@@ -9,7 +9,9 @@ Start with a run-down course and restore it into something spectacular. A better
 - Parking lot with moving cars, leafy trees and shrubs, rain, faster walking
 - Shop attendant, paying golfers, range golfers with a ball machine, and Cash ($15 a round, one golfer a minute)
 - Playable golf (`09-play-golf.lua`): one ball per player, Driver/Iron/Wedge/Putter, hold-click power meter aimed with the camera, landing ring, surface-based roll, water and out-of-bounds penalties, scores for all nine holes
-- Clubs are visible in the right hand (server welds them, changes with the selected club). Swings are animated in code by writing joint `Transform` every PreSimulation (after Roblox's animations), works for Motor6D and AnimationConstraint, R15 and R6 (R6 has no elbows) (`SWINGS`, `ADDRESS`, `TOP`, `FINISH`, `PUTT`, `STAND` in the client), so no uploaded animations are needed. Every client animates every player's swing.
+- Golf bag on every player's back. Address the ball with E or a click: the player reaches into the bag (Draw), the club appears in hand, position locks, A/D aim. After the swing, or E to step away, the club goes back (Stow). The club is only in hand while addressing (`Holding` attribute, server welds it)
+- Ball cam toggle (C or the bottom-right button): the camera follows the ball after impact until it settles, otherwise the normal camera returns after the swing
+- Animations are done in code by writing joint `Transform` every PreSimulation (after Roblox's animations), for Motor6D and AnimationConstraint, R15 and R6 (R6 has no elbows). Poses: `ADDRESS`, `TOP`, `FINISH`, `PUTT`, `BAG_REACH` in `GolfPlayClient`
 
 ## What is confirmed
 - The users confirmed the deadly block, the first pro shop build and the first run-down pass.
