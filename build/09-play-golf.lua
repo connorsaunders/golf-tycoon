@@ -219,7 +219,6 @@ local function finishHole(player, s, text)
 	s.ball:SetAttribute("Done", true)
 	s.scores[s.hole] = s.strokes
 	updateInfo(player, s)
-	local nextHole = s.hole % 9 + 1
 	if s.hole == 9 then
 		local total, par = 0, 0
 		for n, strokes in s.scores do
@@ -230,11 +229,12 @@ local function finishHole(player, s, text)
 		text ..= string.format("\nRound over: %d (%s)", total, diff == 0 and "E" or diff > 0 and "+" .. diff or tostring(diff))
 	end
 	tell(player, text)
-	task.delay(4, function()
-		if state[player] ~= s or s.mode ~= "holed" then return end
-		if nextHole == 1 then s.scores = {} end
-		startHole(player, s, nextHole, true)
-	end)
+	-- Stay here until the player presses the Next hole button
+end
+local function advance(player, s)
+	local nextHole = s.hole % 9 + 1
+	if nextHole == 1 then s.scores = {} end
+	startHole(player, s, nextHole, true)
 end
 
 local function holed(player, s)
@@ -315,8 +315,10 @@ actionEvent.OnServerEvent:Connect(function(player, what)
 		if s.mode ~= "flight" then standBy(player, s) end
 	elseif what == "drop" then
 		if s.mode == "rest" or s.mode == "roll" then penalty(player, s, "Replaying the shot. +1 stroke") end
+	elseif what == "advance" then
+		if s.mode == "holed" then advance(player, s) end
 	elseif what == "next" or what == "prev" then
-		if s.mode ~= "holed" then
+		if s.mode ~= "flight" then
 			startHole(player, s, what == "next" and s.hole % 9 + 1 or (s.hole + 7) % 9 + 1, true)
 		end
 	end
@@ -637,6 +639,9 @@ make("Frame", {Position = UDim2.new(SWEET_SPOT, -1, 0, -3), Size = UDim2.new(0, 
 make("UICorner", {}, fill)
 local hint = make("TextLabel", {Position = UDim2.new(0, 10, 0, 60), Size = UDim2.new(1, -20, 0, 26), BackgroundTransparency = 1, TextColor3 = Color3.fromRGB(200, 215, 195), Font = Enum.Font.Gotham, TextScaled = true, TextWrapped = true}, bottom)
 local message = make("TextLabel", {AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.35), Size = UDim2.new(0, 520, 0, 110), BackgroundTransparency = 1, TextColor3 = white, TextStrokeTransparency = 0.3, Font = Enum.Font.GothamBlack, TextScaled = true, Visible = false}, gui)
+local nextButton = make("TextButton", {AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -116), Size = UDim2.new(0, 300, 0, 46), BackgroundColor3 = Color3.fromRGB(60, 140, 80), TextColor3 = white, Font = Enum.Font.GothamBold, TextScaled = true, Visible = false}, gui)
+make("UICorner", {}, nextButton)
+nextButton.Activated:Connect(function() actionEvent:FireServer("advance") end)
 local camButton = make("TextButton", {AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -12, 1, -12), Size = UDim2.new(0, 170, 0, 40), BackgroundColor3 = dark, BackgroundTransparency = 0.2, TextColor3 = white, Font = Enum.Font.GothamBold, TextScaled = true}, gui)
 make("UICorner", {}, camButton)
 local function toggleBallCam()
@@ -998,6 +1003,8 @@ UIS.InputBegan:Connect(function(input, processed)
 		end
 	elseif key == Enum.KeyCode.C then
 		toggleBallCam()
+	elseif key == Enum.KeyCode.N then
+		if ball:GetAttribute("Done") then actionEvent:FireServer("advance") end
 	elseif key == Enum.KeyCode.Z then
 		setClub(club == 1 and #CLUBS or club - 1)
 	elseif key == Enum.KeyCode.X then
@@ -1163,8 +1170,14 @@ RunService.RenderStepped:Connect(function(dt)
 	line1.Text = string.format("HOLE %d   PAR %d   %d YDS", player:GetAttribute("GolfHole") or 1, player:GetAttribute("GolfPar") or 4, player:GetAttribute("GolfYards") or 0)
 	line2.Text = string.format("Stroke %d   |   Score %s   |   %d yds to pin", player:GetAttribute("GolfStrokes") or 0, score == 0 and "E" or score > 0 and "+" .. score or tostring(score), yards(distanceToPin()))
 	clubLabel.Text = string.format("%s  (%s, up to %d yds)", c.name, c.short, yards(reach))
-	if ball:GetAttribute("Done") then
-		hint.Text = "Next hole coming up..."
+	local done = ball:GetAttribute("Done")
+	nextButton.Visible = done == true
+	if done then
+		local hole = player:GetAttribute("GolfHole") or 1
+		nextButton.Text = hole == 9 and "  New round: Hole 1  (N)  " or string.format("  Go to Hole %d  (N)  ", hole + 1)
+	end
+	if done then
+		hint.Text = "Holed! Look around, then press N or the green button for the next hole."
 	elseif not ball:GetAttribute("Resting") then
 		hint.Text = "Ball's moving..."
 	elseif charging then
