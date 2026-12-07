@@ -1029,10 +1029,11 @@ UIS.InputBegan:Connect(function(input, processed)
 		toggleBallCam()
 	elseif key == Enum.KeyCode.N then
 		if ball:GetAttribute("Done") then actionEvent:FireServer("advance") end
+	-- Left (Z) heads toward the putter, right (X) toward the driver
 	elseif key == Enum.KeyCode.Z then
-		setClub(club == 1 and #CLUBS or club - 1)
-	elseif key == Enum.KeyCode.X then
 		setClub(club == #CLUBS and 1 or club + 1)
+	elseif key == Enum.KeyCode.X then
+		setClub(club == 1 and #CLUBS or club - 1)
 	else
 		local action = ({[Enum.KeyCode.T] = "goto", [Enum.KeyCode.R] = "drop", [Enum.KeyCode.LeftBracket] = "prev", [Enum.KeyCode.RightBracket] = "next"})[key]
 		if action then
@@ -1078,8 +1079,8 @@ UIS.InputEnded:Connect(function(input)
 	})
 	power = 0
 end)
-clubButtons[1].Activated:Connect(function() setClub(club == 1 and #CLUBS or club - 1) end)
-clubButtons[2].Activated:Connect(function() setClub(club == #CLUBS and 1 or club + 1) end)
+clubButtons[1].Activated:Connect(function() setClub(club == #CLUBS and 1 or club + 1) end) -- < toward the putter
+clubButtons[2].Activated:Connect(function() setClub(club == 1 and #CLUBS or club - 1) end) -- > toward the driver
 player.CharacterAdded:Connect(function()
 	swinging, drawing, charging, aimLocked, savedSpeed, followBall, addressCam = false, false, false, false, nil, false, false
 	workspace.CurrentCamera.CameraType = Enum.CameraType.Custom
