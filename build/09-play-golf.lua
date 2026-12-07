@@ -85,6 +85,12 @@ local GROUND = {
 local OTHER = {keep = 0.2, slow = 40}
 local HAZARD = {[M.Mud] = true, [M.Water] = true}
 local MAP_MIN, MAP_MAX = V(-560, -300, -432), V(680, 2000, 1012)
+-- Bad lies: hitting out of the rough or sand goes shorter and a little offline at random
+local LIES = {
+	[Enum.Material.Grass] = {distance = 0.85}, -- rough
+	[Enum.Material.Sand] = {distance = 0.7}, -- bunker
+}
+local LIE_SPREAD = 2.5 -- most degrees offline from a bad lie (usually much less)
 local SWEET_SPOT = 0.85 -- power above this (the red part of the bar) sends the ball offline
 local MAX_MISS_ANGLE = 6 -- degrees offline at full power
 local MAX_CURVE = 12 -- sideways curve at full power (studs per second, every second, in the air)
@@ -298,8 +304,15 @@ swingEvent.OnServerEvent:Connect(function(player, dir, power, clubName)
 		local slow = (under and GROUND[under.Material] or OTHER).slow
 		launch(s, flat * math.min(math.sqrt(2 * slow * club.roll * power), MAX_PUTT_SPEED))
 	else
+		local under = workspace:Raycast(s.ball.Position, V(0, -2, 0), ballRay)
+		local lie = under and under.Instance == Terrain and LIES[under.Material]
+		local distance = lie and lie.distance or 1
+		if lie then
+			-- Two random numbers subtracted: small misses are common, big ones rare
+			flat = CFrame.Angles(0, math.rad((rng:NextNumber() - rng:NextNumber()) * LIE_SPREAD), 0) * flat
+		end
 		local a = math.rad(club.angle)
-		local speed = math.sqrt(club.carry * power * GRAVITY / math.sin(2 * a))
+		local speed = math.sqrt(club.carry * power * distance * GRAVITY / math.sin(2 * a))
 		s.vel = flat * speed * math.cos(a) + V(0, speed * math.sin(a), 0)
 		s.mode = "flight"
 		s.timer = 0
@@ -632,6 +645,15 @@ end
 local bar = make("Frame", {Position = UDim2.new(0, 20, 0, 36), Size = UDim2.new(1, -40, 0, 18), BackgroundColor3 = Color3.fromRGB(40, 40, 40)}, bottom)
 make("UICorner", {}, bar)
 local SWEET_SPOT = 0.85 -- must match the server: past this the shot goes left or right
+-- Must match the server: how far shots go from the rough and sand
+local LIES = {
+	[Enum.Material.Grass] = {name = "Rough", distance = 0.85},
+	[Enum.Material.Sand] = {name = "Sand", distance = 0.7},
+}
+local function currentLie()
+	local under = workspace:Raycast(ball.Position, V(0, -3, 0), terrainOnly)
+	return under and LIES[under.Material]
+end
 local POWER_COLOR, DANGER_COLOR = Color3.fromRGB(240, 200, 60), Color3.fromRGB(230, 70, 60)
 make("Frame", {Position = UDim2.fromScale(SWEET_SPOT, 0), Size = UDim2.fromScale(1 - SWEET_SPOT, 1), BackgroundColor3 = DANGER_COLOR, BackgroundTransparency = 0.55, BorderSizePixel = 0, ZIndex = 1}, bar)
 local fill = make("Frame", {Size = UDim2.fromScale(0, 1), BackgroundColor3 = POWER_COLOR, ZIndex = 2}, bar)
@@ -908,10 +930,12 @@ local function autoClub()
 		setClub(#CLUBS)
 		return
 	end
-	-- The shortest club that still gets there; driver if nothing does
+	-- The shortest club that still gets there from this lie; driver if nothing does
+	local lie = currentLie()
+	local distance = lie and lie.distance or 1
 	local pick = 1
 	for i = #CLUBS - 1, 1, -1 do
-		if CLUBS[i].carry >= d * 0.95 then
+		if CLUBS[i].carry * distance >= d * 0.95 then
 			pick = i
 			break
 		end
@@ -1149,7 +1173,8 @@ RunService.RenderStepped:Connect(function(dt)
 	for _, f in after do f() end
 
 	local c = CLUBS[club]
-	local reach = c.carry or c.roll
+	local lie = currentLie()
+	local reach = c.carry and c.carry * (lie and lie.distance or 1) or c.roll
 	local ready = canSwing()
 	if ready then
 		local dist = reach * (charging and power or 1)
@@ -1169,7 +1194,11 @@ RunService.RenderStepped:Connect(function(dt)
 	local score = player:GetAttribute("GolfScore") or 0
 	line1.Text = string.format("HOLE %d   PAR %d   %d YDS", player:GetAttribute("GolfHole") or 1, player:GetAttribute("GolfPar") or 4, player:GetAttribute("GolfYards") or 0)
 	line2.Text = string.format("Stroke %d   |   Score %s   |   %d yds to pin", player:GetAttribute("GolfStrokes") or 0, score == 0 and "E" or score > 0 and "+" .. score or tostring(score), yards(distanceToPin()))
-	clubLabel.Text = string.format("%s  (%s, up to %d yds)", c.name, c.short, yards(reach))
+	if lie and c.carry then
+		clubLabel.Text = string.format("%s  up to %d yds  |  %s -%d%%", c.name, yards(reach), lie.name, math.floor((1 - lie.distance) * 100 + 0.5))
+	else
+		clubLabel.Text = string.format("%s  (%s, up to %d yds)", c.name, c.short, yards(reach))
+	end
 	local done = ball:GetAttribute("Done")
 	nextButton.Visible = done == true
 	if done then
