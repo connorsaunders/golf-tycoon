@@ -12,6 +12,9 @@ Both friends' Claude sessions push to https://github.com/connorsaunders/golf-tyc
 - After pulling, tell the user if the other person changed something since last time (`git log` since the last commit you made).
 
 ## How we work
+- Both friends' Claudes may be connected to the same Team Create place at once. Before changing a script in Studio, read its current Source from Studio (the other person may have just changed it); never write a whole script back from memory or from an old copy.
+- Don't rerun `09-play-golf.lua` from the Command Bar or rebuild the golf scripts from the repo unless Studio's GolfPlayServer/GolfPlayClient match the repo, or it will wipe the other person's Studio-only changes. Get changes into the repo first.
+- Playtests are per person and don't affect the other. Edits during Play are lost on Stop.
 - Claude can reach Studio directly through the Roblox Studio MCP server (Assistant → … → Manage MCP Servers). Edit with the game stopped (Play-mode edits are lost), test with a playtest, and mirror any script change into this repo so the other person gets it.
 - The users are new to Roblox Studio. Give click-by-click steps and full code to paste.
 - Most building is done by pasting Luau into Studio's Command Bar while the game is stopped. Say where every script goes.
