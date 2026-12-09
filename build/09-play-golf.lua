@@ -152,6 +152,27 @@ local function cupPos(n)
 	cups[n] = cup and cup.Position or groundAt(HOLES[n][6], HOLES[n][7])
 	return cups[n]
 end
+-- The hole signs on the course are the source for yards and par, so editing a sign in Studio
+-- also fixes the screen. If a sign can't be read, the numbers in HOLES are used instead.
+local function readSign(n)
+	local map = workspace:FindFirstChild("ValleyMap")
+	local group = map and map:FindFirstChild("Hole" .. n)
+	if not group then return end
+	for _, d in group:GetDescendants() do
+		if d:IsA("TextLabel") or d:IsA("TextBox") then
+			local text = d.Text:upper()
+			local yards = tonumber(text:match("(%d+)%s*Y")) -- "290 YDS", "290 YARDS", "290Y"
+			if yards then return yards, tonumber(text:match("PAR%s*(%d)")) end
+		end
+	end
+end
+local function holeYards(n)
+	return (readSign(n)) or HOLES[n][3]
+end
+local function holePar(n)
+	local _, par = readSign(n)
+	return par or HOLES[n][2]
+end
 local function teeSpot(n)
 	return groundAt(HOLES[n][4], HOLES[n][5]) + V(0, 0.5, 0)
 end
@@ -179,10 +200,10 @@ end
 local function updateInfo(player, s)
 	local h = HOLES[s.hole]
 	local score = 0
-	for n, strokes in s.scores do score += strokes - HOLES[n][2] end
+	for n, strokes in s.scores do score += strokes - holePar(n) end
 	player:SetAttribute("GolfHole", h[1])
-	player:SetAttribute("GolfPar", h[2])
-	player:SetAttribute("GolfYards", h[3])
+	player:SetAttribute("GolfPar", holePar(s.hole))
+	player:SetAttribute("GolfYards", holeYards(s.hole))
 	player:SetAttribute("GolfStrokes", s.strokes)
 	player:SetAttribute("GolfScore", score)
 	s.ball:SetAttribute("Cup", cupPos(s.hole))
@@ -230,7 +251,7 @@ local function finishHole(player, s, text)
 		local total, par = 0, 0
 		for n, strokes in s.scores do
 			total += strokes
-			par += HOLES[n][2]
+			par += holePar(n)
 		end
 		local diff = total - par
 		text ..= string.format("\nRound over: %d (%s)", total, diff == 0 and "E" or diff > 0 and "+" .. diff or tostring(diff))
@@ -246,7 +267,7 @@ end
 
 local function holed(player, s)
 	restAt(s, cupPos(s.hole))
-	local diff = s.strokes - HOLES[s.hole][2]
+	local diff = s.strokes - holePar(s.hole)
 	finishHole(player, s, s.strokes == 1 and "HOLE IN ONE!!" or NAMES[diff] or ("+" .. diff))
 end
 
