@@ -158,14 +158,33 @@ local function readSign(n)
 	local map = workspace:FindFirstChild("ValleyMap")
 	local group = map and map:FindFirstChild("Hole" .. n)
 	if not group then return end
+	-- Labels on the HoleSign part come first, in case something else in the hole has a yardage on it
+	local labels = {}
 	for _, d in group:GetDescendants() do
 		if d:IsA("TextLabel") or d:IsA("TextBox") then
-			-- Ignore line-break markup ("<br/>", a typed "\n") so a half-edited sign still reads
-			local text = d.Text:upper():gsub("<[^>]*>", " "):gsub("\\N", " ")
-			local yards = tonumber(text:match("(%d+)%s*Y")) -- "290 YDS", "290 YARDS", "290Y"
-			if yards then return yards, tonumber(text:match("PAR%s*(%d)")) end
+			local onSign = d:FindFirstAncestor("HoleSign") ~= nil
+			table.insert(labels, onSign and 1 or #labels + 1, d)
 		end
 	end
+	for _, d in labels do
+		-- Ignore line-break markup ("<br/>", a typed "\n") so a half-edited sign still reads
+		local text = d.Text:upper():gsub("<[^>]*>", " "):gsub("\\N", " ")
+		local yards = tonumber(text:match("(%d+)%s*Y")) -- "290 YDS", "290 YARDS", "290Y"
+		if yards then return yards, tonumber(text:match("PAR%s*(%d)")), d end
+	end
+end
+local logged = {}
+local function holeYards(n)
+	local yards, _, label = readSign(n)
+	if not logged[n] then
+		logged[n] = true
+		if label then
+			print(("[Golf] Hole %d: %d yds from %s"):format(n, yards, label:GetFullName()))
+		else
+			warn(("[Golf] Hole %d: couldn't read a yardage off the sign, using %d"):format(n, HOLES[n][3]))
+		end
+	end
+	return yards or HOLES[n][3]
 end
 local function holeYards(n)
 	return (readSign(n)) or HOLES[n][3]
@@ -1301,4 +1320,4 @@ end)
 ]==]
 client.Parent = SPS
 
-print("Golf ready: press Play, then T to go to your ball")
+print("Golf ready (version: signs v2): press Play, then T to go to your ball")
