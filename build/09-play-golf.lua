@@ -101,7 +101,7 @@ local WIND_PUSH = 0.7 -- how hard each mph pushes a ball in the air (studs per s
 -- {number, par, yards, tee x, tee z, green x, green z}
 local HOLES = {
 	{1, 4, 290, 255, 131, 483, 553},
-	{2, 3, 150, 500, 604, 309, 697},
+	{2, 3, 116, 500, 604, 309, 697},
 	{3, 3, 118, 270, 760, 161, 888},
 	{4, 3, 208, 175, 761, 408, 521},
 	{5, 5, 418, 266, 559, -259, 747},
@@ -160,7 +160,8 @@ local function readSign(n)
 	if not group then return end
 	for _, d in group:GetDescendants() do
 		if d:IsA("TextLabel") or d:IsA("TextBox") then
-			local text = d.Text:upper()
+			-- Ignore line-break markup ("<br/>", a typed "\n") so a half-edited sign still reads
+			local text = d.Text:upper():gsub("<[^>]*>", " "):gsub("\\N", " ")
 			local yards = tonumber(text:match("(%d+)%s*Y")) -- "290 YDS", "290 YARDS", "290Y"
 			if yards then return yards, tonumber(text:match("PAR%s*(%d)")) end
 		end
