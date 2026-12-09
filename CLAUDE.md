@@ -2,6 +2,15 @@
 
 Read `HANDOFF.md` first. This is a Roblox game two friends are building together with Team Create.
 
+## GitHub is the source of truth for scripts
+Both friends' Claude sessions push to https://github.com/connorsaunders/golf-tycoon (branch `main`).
+- Before reading or changing anything: `git pull --rebase`. Never work from a stale copy or from memory of a file.
+- Make one small change, commit it with a clear message, and push right away so the other person gets it.
+- If the push is rejected, `git pull --rebase` and push again. If the rebase has conflicts, stop and tell the user which file and lines clash; don't guess.
+- Never force-push, rewrite history, or delete branches.
+- `build/09-play-golf.lua` is the file both people change most. Say in chat when you're about to edit it.
+- After pulling, tell the user if the other person changed something since last time (`git log` since the last commit you made).
+
 ## How we work
 - The users are new to Roblox Studio. Give click-by-click steps and full code to paste.
 - Most building is done by pasting Luau into Studio's Command Bar while the game is stopped. Say where every script goes.
