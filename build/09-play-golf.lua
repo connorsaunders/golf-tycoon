@@ -92,6 +92,7 @@ local LIES = {
 }
 local LIE_SPREAD = 2.5 -- most degrees offline from a bad lie (usually much less)
 local SWEET_SPOT = 0.85 -- power above this (the red part of the bar) sends the ball offline
+local OVERSWING_BONUS = 0.1 -- extra distance at 100% power (0.1 = +10%). Set to 0 for no bonus.
 local MAX_MISS_ANGLE = 6 -- degrees offline at full power
 local MAX_CURVE = 12 -- sideways curve at full power (studs per second, every second, in the air)
 local MAX_WIND = 20 -- mph
@@ -291,6 +292,8 @@ swingEvent.OnServerEvent:Connect(function(player, dir, power, clubName)
 	updateInfo(player, s)
 	-- Swinging too hard: the ball starts offline and curves further the same way
 	local over = math.max(power - SWEET_SPOT, 0) / (1 - SWEET_SPOT)
+	-- The edge of the sweet spot (white line) gives the club's full distance; the red part adds a small bonus
+	local shot = over > 0 and 1 + over * OVERSWING_BONUS or power / SWEET_SPOT
 	s.curve = Vector3.zero
 	if over > 0 then
 		local side = rng:NextNumber() < 0.5 and -1 or 1 -- 1 = right, -1 = left
@@ -302,7 +305,7 @@ swingEvent.OnServerEvent:Connect(function(player, dir, power, clubName)
 	if club.roll then
 		local under = workspace:Raycast(s.ball.Position, V(0, -2, 0), ballRay)
 		local slow = (under and GROUND[under.Material] or OTHER).slow
-		launch(s, flat * math.min(math.sqrt(2 * slow * club.roll * power), MAX_PUTT_SPEED))
+		launch(s, flat * math.min(math.sqrt(2 * slow * club.roll * shot), MAX_PUTT_SPEED))
 	else
 		local under = workspace:Raycast(s.ball.Position, V(0, -2, 0), ballRay)
 		local lie = under and under.Instance == Terrain and LIES[under.Material]
@@ -312,7 +315,7 @@ swingEvent.OnServerEvent:Connect(function(player, dir, power, clubName)
 			flat = CFrame.Angles(0, math.rad((rng:NextNumber() - rng:NextNumber()) * LIE_SPREAD), 0) * flat
 		end
 		local a = math.rad(club.angle)
-		local speed = math.sqrt(club.carry * power * distance * GRAVITY / math.sin(2 * a))
+		local speed = math.sqrt(club.carry * shot * distance * GRAVITY / math.sin(2 * a))
 		s.vel = flat * speed * math.cos(a) + V(0, speed * math.sin(a), 0)
 		s.mode = "flight"
 		s.timer = 0
@@ -439,10 +442,12 @@ local function holdClub(player)
 	local old = char:FindFirstChild("GolfClub")
 	if old then old:Destroy() end
 	if not player:GetAttribute("Holding") then return end
-	local look = CLUB_LOOK[player:GetAttribute("GolfClub") or "Driver"] or CLUB_LOOK.Driver
+	local clubName = CLUB_LOOK[player:GetAttribute("GolfClub")] and player:GetAttribute("GolfClub") or "Driver"
+	local look = CLUB_LOOK[clubName]
 	local base = (hand.Name == "RightHand" and CFrame.new() or CFrame.new(0, -1, 0)) * CFrame.Angles(CLUB_TILT, 0, 0)
 	local model = Instance.new("Model")
 	model.Name = "GolfClub"
+	model:SetAttribute("Club", clubName) -- lets the client tell which club is in your hands
 	local len, head = look.length, look.head
 	weldPiece(model, hand, base, "Grip", V(0.18, 0.8, 0.18), CFrame.new(0, -0.2, 0), Color3.fromRGB(30, 30, 30), Enum.Material.Fabric)
 	weldPiece(model, hand, base, "Shaft", V(0.08, len, 0.08), CFrame.new(0, -len / 2, 0), Color3.fromRGB(205, 205, 210), Enum.Material.Metal)
@@ -604,6 +609,7 @@ local viewHeight, viewTarget = 0, 0 -- 0 = low behind the ball, 1 = high looking
 
 local club, charging, chargeStart, power, aimDir = 1, false, 0, 0, V(0, 0, -1)
 local swinging, drawing, aimLocked, savedSpeed = false, false, false, nil
+local stanceCF = nil -- where you're standing over the ball; held right through the swing
 local ballCam = true -- follow the ball after you hit it (C or the button switches it)
 local followBall, followStart, followRestAt, lastBallPos, lastBallDir, camDir = false, 0, nil, nil, nil, nil
 local addressCam = false -- camera sits behind the ball while you're addressing it
@@ -645,6 +651,7 @@ end
 local bar = make("Frame", {Position = UDim2.new(0, 20, 0, 36), Size = UDim2.new(1, -40, 0, 18), BackgroundColor3 = Color3.fromRGB(40, 40, 40)}, bottom)
 make("UICorner", {}, bar)
 local SWEET_SPOT = 0.85 -- must match the server: past this the shot goes left or right
+local OVERSWING_BONUS = 0.1 -- must match the server: extra distance at 100% power
 -- Must match the server: how far shots go from the rough and sand
 local LIES = {
 	[Enum.Material.Grass] = {name = "Rough", distance = 0.85},
@@ -866,6 +873,14 @@ local function applyPose(char, pose, weight)
 	end
 end
 RunService.PreSimulation:Connect(function()
+	-- Keep you exactly where you stood over the ball (no sinking or falling) until the swing has finished
+	if stanceCF and (aimLocked or swinging) then
+		local root = rootPart()
+		if root then
+			root.CFrame = stanceCF
+			root.AssemblyLinearVelocity = Vector3.zero
+		end
+	end
 	for char, joints in posed do
 		if not char.Parent then
 			posed[char] = nil
@@ -890,28 +905,63 @@ local function play(kind, strength, extra)
 	animEvent:FireServer(kind, a.name, strength)
 end
 
--- Stand side-on to the ball with the target on your left
+-- Stand side-on to the ball with the target on your left.
+-- Your feet are level with the bottom of the ball (not the ground under you), and you're placed so the
+-- club head sits just behind the ball. You may float a little if the ground under you is lower.
+local HEAD_GAP = 0.15 -- studs of space between the back of the ball and the club head
+local headFit = {} -- club name -> where its head sits relative to you at address (measured, not guessed)
+-- Half the size of a part along a direction, however the part is turned
+local function halfAlong(cf, size, axis)
+	return (math.abs(cf.RightVector:Dot(axis)) * size.X + math.abs(cf.UpVector:Dot(axis)) * size.Y + math.abs(cf.LookVector:Dot(axis)) * size.Z) / 2
+end
 local function takeStance()
 	local root = rootPart()
-	local hum = root and root.Parent:FindFirstChildOfClass("Humanoid")
+	local char = root and root.Parent
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	if not hum then return end
+	local name = CLUBS[club].name
+	-- While you're holding the address pose with this club, learn where its head is
+	local inHand = char:FindFirstChild("GolfClub")
+	local head = inHand and inHand:FindFirstChild("Head")
+	if head and inHand:GetAttribute("Club") == name and not drawing and not swinging and not playing[char] then
+		headFit[name] = {cf = root.CFrame:ToObjectSpace(head.CFrame), size = head.Size}
+	end
 	local face = aimDir:Cross(Vector3.yAxis)
-	local spot = ball.Position - face * STAND[CLUBS[club].name]
-	local g = workspace:Raycast(spot + V(0, 10, 0), V(0, -30, 0), terrainOnly)
+	local turn = CFrame.lookAt(Vector3.zero, face)
 	local hip = hum.RigType == Enum.HumanoidRigType.R15 and hum.HipHeight or 2 -- R6 legs are 2 tall
-	local at = V(spot.X, (g and g.Position.Y or ball.Position.Y) + hip + root.Size.Y / 2, spot.Z)
+	local feet = ball.Position.Y - ball.Size.Y / 2
+	local rootY = feet + hip + root.Size.Y / 2
+	local at
+	local fit = headFit[name]
+	if fit then
+		local headCF = turn * fit.cf -- the head's offset from you once you're facing the ball
+		local back = ball.Size.X / 2 + HEAD_GAP + halfAlong(headCF, fit.size, aimDir)
+		local spot = ball.Position - aimDir * back - headCF.Position
+		-- If the head would dip below the bottom of the ball, lift yourself just enough
+		local sole = headCF.Position.Y - halfAlong(headCF, fit.size, Vector3.yAxis)
+		rootY = math.max(rootY, feet - sole)
+		at = V(spot.X, rootY, spot.Z)
+	else
+		-- First frame with a new club: rough spot until the head has been measured
+		local spot = ball.Position - face * STAND[name]
+		at = V(spot.X, rootY, spot.Z)
+	end
 	root.CFrame = CFrame.lookAt(at, at + face)
 	root.AssemblyLinearVelocity = Vector3.zero
+	stanceCF = root.CFrame
 end
 local function lockMovement(locked)
 	local char = player.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	if not hum then return end
+	-- No falling while you're over the ball, so floating a little doesn't play the fall animation
+	hum:SetStateEnabled(Enum.HumanoidStateType.Freefall, not locked)
 	if locked then
 		savedSpeed = savedSpeed or hum.WalkSpeed
 		hum.WalkSpeed = 0
 		hum.AutoRotate = false
 	else
+		stanceCF = nil -- let go: you drop back onto the ground
 		if savedSpeed then hum.WalkSpeed = savedSpeed end
 		savedSpeed = nil
 		hum.AutoRotate = true
@@ -1082,6 +1132,8 @@ end)
 clubButtons[1].Activated:Connect(function() setClub(club == #CLUBS and 1 or club + 1) end) -- < toward the putter
 clubButtons[2].Activated:Connect(function() setClub(club == 1 and #CLUBS or club - 1) end) -- > toward the driver
 player.CharacterAdded:Connect(function()
+	table.clear(headFit) -- a new avatar can be a different size, so measure the club heads again
+	stanceCF = nil
 	swinging, drawing, charging, aimLocked, savedSpeed, followBall, addressCam = false, false, false, false, nil, false, false
 	workspace.CurrentCamera.CameraType = Enum.CameraType.Custom
 end)
@@ -1178,7 +1230,9 @@ RunService.RenderStepped:Connect(function(dt)
 	local reach = c.carry and c.carry * (lie and lie.distance or 1) or c.roll
 	local ready = canSwing()
 	if ready then
-		local dist = reach * (charging and power or 1)
+		-- Full distance at the white line; the red part adds a little more (same rule as the server)
+		local shot = not charging and 1 or power > SWEET_SPOT and 1 + (power - SWEET_SPOT) / (1 - SWEET_SPOT) * OVERSWING_BONUS or power / SWEET_SPOT
+		local dist = reach * shot
 		local p = ball.Position
 		local mid = p + aimDir * 5.5 - V(0, 0.4, 0)
 		aimLine.CFrame = CFrame.lookAt(mid, mid + aimDir)
